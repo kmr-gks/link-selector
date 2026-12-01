@@ -23,9 +23,11 @@ const isMainWindow = windowLabel === "main";
 let current: Picker | null = null;
 let requestNumber = 0;
 let refreshTimeout: number | undefined;
+let refreshInFlight: Promise<void> | undefined;
 let launchingLinkId: number | undefined;
 let statusMessage = "";
 let closingLinkId: number | undefined;
+let cancelingLinkId: number | undefined;
 let deferredDuringRefresh: Map<number, number> | undefined;
 let listenersReady = false;
 let initializing = false;
@@ -79,7 +81,15 @@ function retryPickerEffects() {
   pickerEffects?.icons?.retry();
 }
 
-async function refresh(retryDelay?: number) {
+function refresh(retryDelay?: number): Promise<void> {
+  const pending = fetchPicker(retryDelay).finally(() => {
+    if (refreshInFlight === pending) refreshInFlight = undefined;
+  });
+  refreshInFlight = pending;
+  return pending;
+}
+
+async function fetchPicker(retryDelay?: number) {
   window.clearTimeout(refreshTimeout);
   const request = ++requestNumber;
   const notifications = new Map<number, number>();
@@ -105,11 +115,11 @@ async function refresh(retryDelay?: number) {
     if (view?.id !== closingLinkId) closingLinkId = undefined;
     if (view?.id !== current?.id) statusMessage = "";
     current = view;
-    render();
+    render(view !== null && view.id === previous?.id && view.url === previous.url);
   } catch {
     if (request !== requestNumber) return;
     if (current && current.id !== closingLinkId) {
-      if (retryDelay === undefined) retryPickerEffects();
+      if (retryDelay === undefined && current.id !== cancelingLinkId) retryPickerEffects();
       const delay = retryDelay ?? 250;
       refreshTimeout = window.setTimeout(() => {
         if (request === requestNumber) void refresh(Math.min(delay * 2, 4000));
@@ -124,8 +134,12 @@ async function refresh(retryDelay?: number) {
   }
 }
 
+function isDismissing(id: number) {
+  return id === closingLinkId || id === cancelingLinkId;
+}
+
 function browserChoicesDisabled(id: number) {
-  return id === launchingLinkId || id === closingLinkId;
+  return id === launchingLinkId || isDismissing(id);
 }
 
 function updatePickerActions(id: number) {
@@ -134,27 +148,27 @@ function updatePickerActions(id: number) {
     button.disabled = disabled;
   });
   const copy = app.querySelector<HTMLButtonElement>(".copy-link");
-  if (copy) copy.disabled = id === closingLinkId;
+  if (copy) copy.disabled = isDismissing(id);
 }
 
 async function processLink(command: "open_browser" | "cancel_link", browser?: Browser) {
-  if (!current || current.id === closingLinkId || (current.id === launchingLinkId && command === "open_browser")) return;
+  if (!current || isDismissing(current.id) || (current.id === launchingLinkId && command === "open_browser")) return;
   const { id } = current;
   if (command === "open_browser") {
     launchingLinkId = id;
     setStatus("");
   } else {
-    closingLinkId = id;
+    cancelingLinkId = id;
   }
   updatePickerActions(id);
   try {
     await invoke(command, { id, browserId: browser?.id });
-    if (command === "open_browser" && current?.id === id) closingLinkId = id;
+    if (current?.id === id) closingLinkId = id;
   } catch (error) {
-    if (command === "cancel_link" && closingLinkId === id) closingLinkId = undefined;
     if (current?.id === id) statusMessage = String(error);
   } finally {
     if (command === "open_browser" && launchingLinkId === id) launchingLinkId = undefined;
+    if (command === "cancel_link" && cancelingLinkId === id) cancelingLinkId = undefined;
     if (current?.id === id) {
       updatePickerActions(id);
       updatePickerMessage(".status", statusText());
@@ -163,7 +177,7 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
 }
 
 async function copyLink(id: number) {
-  if (current?.id !== id || id === closingLinkId) return;
+  if (current?.id !== id || isDismissing(id)) return;
   try {
     await invoke("copy_link", { id });
     if (current?.id === id) setStatus("リンクをコピーしました。");
@@ -215,12 +229,13 @@ function heading(title: string, description: string, isLink = false) {
   return header;
 }
 
-function retryable(action: () => Promise<unknown>) {
+function retryable(action: () => Promise<unknown>, isCurrent: () => boolean) {
   let attempt = 0;
   let failed = false;
   let running = false;
   let retryRequested = false;
   function run() {
+    if (!isCurrent()) return;
     const request = ++attempt;
     failed = false;
     running = true;
@@ -257,7 +272,10 @@ function fitPicker(list?: HTMLUListElement, growOnly?: true, id = current?.id) {
   });
 }
 
-function render() {
+function render(preserveInteraction = false) {
+  const focused = preserveInteraction ? document.activeElement : null;
+  const urlScroll = preserveInteraction ? app.querySelector(".link-url")?.scrollTop : undefined;
+  const listScroll = preserveInteraction ? app.querySelector(".browsers")?.scrollTop : undefined;
   pickerEffects = undefined;
   const wasPicker = app.classList.contains("picker");
   app.classList.toggle("picker", current !== null);
@@ -286,10 +304,15 @@ function render() {
   const list = element("ul", "browsers");
   list.setAttribute("aria-label", "インストール済みブラウザ");
   const icons = new Map<string, HTMLElement>();
+  let focusTarget: HTMLElement | undefined;
   for (const [index, browser] of browsers.entries()) {
     const row = element("li", "");
     const choice = button("", "browser", () => void processLink("open_browser", browser));
     choice.disabled = browserChoicesDisabled(id);
+    choice.dataset.browserId = browser.id;
+    if (focused instanceof HTMLElement && focused.dataset.browserId === browser.id) {
+      focusTarget = choice;
+    }
     const icon = element("span", "browser-icon", "↗");
     icon.setAttribute("aria-hidden", "true");
     icons.set(browser.id, icon);
@@ -305,26 +328,33 @@ function render() {
   }
   const footer = element("footer", "actions");
   const copy = button("リンクをコピー", "secondary copy-link", () => void copyLink(id));
-  copy.disabled = id === closingLinkId;
-  footer.append(
-    copy,
-    button("キャンセル", "secondary", () => void processLink("cancel_link")),
-  );
+  copy.disabled = isDismissing(id);
+  const cancel = button("キャンセル", "secondary cancel-link", () => void processLink("cancel_link"));
+  footer.append(copy, cancel);
+  const header = heading("ブラウザを選択", url, true);
+  const urlRegion = header.querySelector<HTMLElement>(".link-url")!;
+  if (focused?.matches(".link-url")) focusTarget = urlRegion;
+  else if (focused?.matches(".copy-link")) focusTarget = copy;
+  else if (focused?.matches(".cancel-link")) focusTarget = cancel;
   const waiting = element("p", "waiting", waitingMessage(current.waiting));
   waiting.setAttribute("role", "status");
   app.replaceChildren(
-    heading("ブラウザを選択", url, true),
+    header,
     browsers.length ? list : element("p", "instructions", "このリンクを開けるブラウザが見つかりませんでした。"),
     waiting,
     status,
     footer,
   );
+  focusTarget?.focus({ preventScroll: true });
+  if (urlScroll !== undefined) urlRegion.scrollTop = urlScroll;
+  if (listScroll !== undefined) list.scrollTop = listScroll;
   if (isMainWindow) acknowledgePicker(id);
+  const isCurrent = () => header.parentElement === app;
   const browserList = browsers.length ? list : undefined;
   const effects = {
-    fit: retryable(() => fitPicker(browserList, undefined, id)),
-    grow: retryable(() => fitPicker(browserList, true, id)),
-    icons: !isWindows && icons.size ? retryable(() => loadIcons(id, icons)) : undefined,
+    fit: retryable(() => fitPicker(browserList, undefined, id), isCurrent),
+    grow: retryable(() => fitPicker(browserList, true, id), isCurrent),
+    icons: !isWindows && icons.size ? retryable(() => loadIcons(id, icons), isCurrent) : undefined,
   };
   pickerEffects = effects;
   effects.fit.run();
@@ -445,8 +475,11 @@ async function initializePicker(delay = 250) {
     initializing = false;
   }
   listenersReady = true;
-  if (isMainWindow || app.querySelector(".close-load-error")) {
+  if (isMainWindow) {
     await refresh();
+  } else if (app.querySelector(".close-load-error")) {
+    await refreshInFlight;
+    if (app.querySelector(".close-load-error")) await (refreshInFlight ?? refresh());
   } else {
     // A visible additional picker may have missed a reopen while registering.
     retryPickerEffects();
