@@ -609,28 +609,113 @@ fn position_picker(app: &AppHandle, window: &WebviewWindow, slot: usize) {
         return;
     };
     let area = monitor.work_area();
-    let distance = (24.0 * (slot % 8) as f64 * monitor.scale_factor()).round() as i32;
-    let offset = |position: i32, start: i32, room: u32| {
-        let end = start + room as i32;
-        let position = position.clamp(start, end);
-        if end - position >= distance {
-            position + distance
-        } else {
-            (position - distance).max(start)
-        }
+    let scale = monitor.scale_factor();
+    #[cfg(target_os = "macos")]
+    let result = window.scale_factor().and_then(|window_scale| {
+        window.set_position(macos_picker_position(
+            position,
+            area.position,
+            area.size,
+            size,
+            scale,
+            window_scale,
+            slot,
+        ))
+    });
+    #[cfg(target_os = "windows")]
+    let result = {
+        let distance = (24.0 * (slot % 8) as f64 * scale).round();
+        window.set_position(PhysicalPosition::new(
+            picker_axis_offset(
+                f64::from(position.x),
+                f64::from(area.position.x),
+                f64::from(area.size.width.saturating_sub(size.width)),
+                distance,
+            ) as i32,
+            picker_axis_offset(
+                f64::from(position.y),
+                f64::from(area.position.y),
+                f64::from(area.size.height.saturating_sub(size.height)),
+                distance,
+            ) as i32,
+        ))
     };
-    let _ = window.set_position(PhysicalPosition::new(
-        offset(
-            position.x,
-            area.position.x,
-            area.size.width.saturating_sub(size.width),
+    let _ = result;
+}
+
+fn picker_axis_offset(position: f64, start: f64, room: f64, distance: f64) -> f64 {
+    let end = start + room;
+    let position = position.clamp(start, end);
+    if end - position >= distance {
+        position + distance
+    } else {
+        (position - distance).max(start)
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn macos_picker_position(
+    anchor: PhysicalPosition<i32>,
+    area_origin: PhysicalPosition<i32>,
+    area_size: PhysicalSize<u32>,
+    window_size: PhysicalSize<u32>,
+    anchor_scale: f64,
+    window_scale: f64,
+    slot: usize,
+) -> tauri::LogicalPosition<f64> {
+    // Tao interprets physical positions using the receiving window's current scale.
+    let anchor = anchor.to_logical::<f64>(anchor_scale);
+    let origin = area_origin.to_logical::<f64>(anchor_scale);
+    let area = area_size.to_logical::<f64>(anchor_scale);
+    let window = window_size.to_logical::<f64>(window_scale);
+    let distance = 24.0 * (slot % 8) as f64;
+    tauri::LogicalPosition::new(
+        picker_axis_offset(
+            anchor.x,
+            origin.x,
+            (area.width - window.width).max(0.0),
+            distance,
         ),
-        offset(
-            position.y,
-            area.position.y,
-            area.size.height.saturating_sub(size.height),
+        picker_axis_offset(
+            anchor.y,
+            origin.y,
+            (area.height - window.height).max(0.0),
+            distance,
         ),
-    ));
+    )
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+
+    #[test]
+    fn macos_cascades_onto_the_anchor_display_at_different_scales() {
+        let origin = tauri::LogicalPosition::new(1440.0, 24.0);
+        let area = tauri::LogicalSize::new(1920.0, 1056.0);
+        let size = tauri::LogicalSize::new(460.0, 550.0);
+        for (anchor_scale, window_scale) in [(1.0, 2.0), (2.0, 1.0)] {
+            for (anchor, expected) in [
+                ((1500.0, 160.0), (1524.0, 184.0)),
+                ((2890.0, 530.0), (2866.0, 506.0)),
+            ] {
+                let position = macos_picker_position(
+                    tauri::LogicalPosition::<f64>::from(anchor).to_physical(anchor_scale),
+                    origin.to_physical(anchor_scale),
+                    area.to_physical(anchor_scale),
+                    size.to_physical(window_scale),
+                    anchor_scale,
+                    window_scale,
+                    1,
+                );
+                // A logical target must remain the same when Tao places the window.
+                assert_eq!(
+                    tauri::Position::from(position).to_logical(window_scale),
+                    tauri::LogicalPosition::<f64>::from(expected)
+                );
+            }
+        }
+    }
 }
 
 fn show_window(window: &WebviewWindow) {
