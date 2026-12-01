@@ -348,6 +348,17 @@ function render(preserveInteraction = false) {
   focusTarget?.focus({ preventScroll: true });
   if (urlScroll !== undefined) urlRegion.scrollTop = urlScroll;
   if (listScroll !== undefined) list.scrollTop = listScroll;
+  if (focusTarget && document.activeElement === focusTarget && list.contains(focusTarget) && list.clientHeight > 0) {
+    const top = list.getBoundingClientRect().top + list.clientTop;
+    const bottom = top + list.clientHeight;
+    const choice = focusTarget.getBoundingClientRect();
+    // Scroll the browser list only, leaving the URL scroll and page position alone.
+    if (choice.bottom <= top) {
+      list.scrollTop += choice.top - top;
+    } else if (choice.top >= bottom) {
+      list.scrollTop += Math.min(choice.bottom, choice.top + list.clientHeight) - bottom;
+    }
+  }
   if (isMainWindow) acknowledgePicker(id);
   const isCurrent = () => header.parentElement === app;
   const browserList = browsers.length ? list : undefined;
