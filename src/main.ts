@@ -22,6 +22,7 @@ const windowLabel = getCurrentWindow().label;
 const isMainWindow = windowLabel === "main";
 let current: Picker | null = null;
 let requestNumber = 0;
+let refreshTimeout: number | undefined;
 let launchingLinkId: number | undefined;
 let statusMessage = "";
 let closingLinkId: number | undefined;
@@ -78,7 +79,8 @@ function retryPickerEffects() {
   pickerEffects?.icons?.retry();
 }
 
-async function refresh() {
+async function refresh(retryDelay?: number) {
+  window.clearTimeout(refreshTimeout);
   const request = ++requestNumber;
   const notifications = new Map<number, number>();
   deferredDuringRefresh = notifications;
@@ -107,7 +109,11 @@ async function refresh() {
   } catch {
     if (request !== requestNumber) return;
     if (current && current.id !== closingLinkId) {
-      retryPickerEffects();
+      if (retryDelay === undefined) retryPickerEffects();
+      const delay = retryDelay ?? 250;
+      refreshTimeout = window.setTimeout(() => {
+        if (request === requestNumber) void refresh(Math.min(delay * 2, 4000));
+      }, delay);
       return;
     }
     current = null;
@@ -439,7 +445,12 @@ async function initializePicker(delay = 250) {
     initializing = false;
   }
   listenersReady = true;
-  if (isMainWindow) await refresh();
+  if (isMainWindow || app.querySelector(".close-load-error")) {
+    await refresh();
+  } else {
+    // A visible additional picker may have missed a reopen while registering.
+    retryPickerEffects();
+  }
 }
 
 if (isMainWindow) {
