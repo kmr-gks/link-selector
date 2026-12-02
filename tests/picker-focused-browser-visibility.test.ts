@@ -13,10 +13,11 @@ afterEach(() => {
 });
 
 it.each([
-  { shift: 70, scrollTop: 150 },
-  { shift: -80, scrollTop: 70 },
-  { shift: 20, scrollTop: 120 },
-])("keeps the focused browser visible after its row moves by $shift", async ({ shift, scrollTop }) => {
+  { shift: 70, before: 120, after: 150 },
+  { shift: -80, before: 120, after: 70 },
+  { shift: 20, before: 120, after: 120 },
+  { shift: 0, before: 220, after: 220 },
+])("preserves list visibility with scroll $before and row movement $shift", async ({ shift, before, after }) => {
   document.body.innerHTML = '<main id="app"></main>';
   const choice = { id: "kept", name: "Chosen browser" };
   const others = [{ id: "a", name: "Browser A" }, { id: "b", name: "Browser B" }];
@@ -38,14 +39,14 @@ it.each([
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     if (this.matches(".browsers")) return new DOMRect(0, 10, 300, 100);
     const list = this.closest(".browsers");
-    const displacement = state === updated ? shift : 0;
+    const displacement = list?.querySelector('[data-browser-id="b"]') ? shift : 0;
     return new DOMRect(0, 10 + 150 + displacement - (list?.scrollTop ?? 0), 300, 30);
   });
 
   await import("../src/main");
   const focusedBrowser = () => document.querySelector<HTMLButtonElement>('[data-browser-id="kept"]')!;
   await vi.waitFor(() => expect(focusedBrowser()).not.toBeNull());
-  document.querySelector(".browsers")!.scrollTop = 120;
+  document.querySelector(".browsers")!.scrollTop = before;
   document.querySelector(".link-url")!.scrollTop = 51;
   focusedBrowser().focus();
 
@@ -53,6 +54,6 @@ it.each([
   refresh();
   await vi.waitFor(() => expect(document.querySelector('[data-browser-id="b"]')).not.toBeNull());
   expect(document.activeElement).toBe(focusedBrowser());
-  expect(document.querySelector(".browsers")!.scrollTop).toBe(scrollTop);
+  expect(document.querySelector(".browsers")!.scrollTop).toBe(after);
   expect(document.querySelector(".link-url")!.scrollTop).toBe(51);
 });

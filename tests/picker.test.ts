@@ -444,7 +444,7 @@ describe("browser picker", () => {
     try {
       picker = { ...link, browsers: [...link.browsers, { id: "third", name: "Third Browser" }] };
       emitQueueChange();
-      await vi.waitFor(() => expect(request).toHaveBeenCalledWith("fit_picker", { contentHeight: 621, viewportHeight: window.innerHeight, id: 7 }));
+      await vi.waitFor(() => expect(request).toHaveBeenCalledWith("fit_picker", { contentHeight: 621, viewportHeight: window.innerHeight, id: 7, growIfPresented: true }));
     } finally {
       scrollHeight.mockRestore();
       clientHeight.mockRestore();

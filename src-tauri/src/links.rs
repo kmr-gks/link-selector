@@ -162,6 +162,19 @@ impl PendingLinks {
         }
     }
 
+    pub fn fit_growth_mode(
+        &self,
+        window: &str,
+        id: u64,
+        grow_only: bool,
+        grow_if_presented: bool,
+    ) -> Option<bool> {
+        let link = self.get_with_id(window, id)?;
+        let grow =
+            grow_only || (grow_if_presented && matches!(link.resize, ResizeTracking::Presented(_)));
+        self.can_fit(window, Some(id), grow).then_some(grow)
+    }
+
     pub fn track_loading_size(&mut self, window: &str, id: u64, size: Dimensions) {
         if let Some(link) = self.by_window.get_mut(window).filter(|link| {
             link.id == id && matches!(link.resize, ResizeTracking::NotShown) && size.is_valid()
@@ -999,6 +1012,41 @@ mod tests {
         };
         assert!(links.record_resize(MAIN_WINDOW, manual));
         assert_eq!(links.get(MAIN_WINDOW).unwrap().preferred_size, Some(manual));
+    }
+
+    #[test]
+    fn additional_choices_can_grow_an_automatic_picker_after_initial_fit() {
+        let mut links = PendingLinks::default();
+        let url = url("https://example.com/");
+        let size = Dimensions {
+            width: 460.0,
+            height: 550.0,
+        };
+        links.add([url.clone(), url], None);
+        assert_eq!(
+            links.fit_growth_mode(MAIN_WINDOW, 1, false, true),
+            Some(false)
+        );
+        links.set_presented(MAIN_WINDOW, 1, size);
+        assert_eq!(links.fit_growth_mode(MAIN_WINDOW, 1, false, false), None);
+        assert_eq!(
+            links.fit_growth_mode(MAIN_WINDOW, 1, false, true),
+            Some(true)
+        );
+        assert_eq!(links.fit_growth_mode(MAIN_WINDOW, 2, false, true), None);
+
+        assert!(links.record_resize(
+            MAIN_WINDOW,
+            Dimensions {
+                height: 630.0,
+                ..size
+            }
+        ));
+        assert_eq!(links.fit_growth_mode(MAIN_WINDOW, 1, false, true), None);
+        assert_eq!(
+            links.fit_growth_mode("picker-2", 2, false, true),
+            Some(false)
+        );
     }
 
     #[test]

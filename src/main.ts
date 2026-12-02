@@ -115,7 +115,11 @@ async function fetchPicker(retryDelay?: number) {
     if (view?.id !== closingLinkId) closingLinkId = undefined;
     if (view?.id !== current?.id) statusMessage = "";
     current = view;
-    render(view !== null && view.id === previous?.id && view.url === previous.url);
+    if (view && previous && view.id === previous.id && view.url === previous.url) {
+      render(true, view.browsers.length > previous.browsers.length);
+    } else {
+      render();
+    }
   } catch {
     if (request !== requestNumber) return;
     if (current && current.id !== closingLinkId) {
@@ -258,7 +262,7 @@ function retryable(action: () => Promise<unknown>, isCurrent: () => boolean) {
   };
 }
 
-function fitPicker(list?: HTMLUListElement, growOnly?: true, id = current?.id) {
+function fitPicker(list?: HTMLUListElement, growOnly?: true, id = current?.id, growIfPresented = false) {
   if (id !== current?.id) return Promise.resolve();
   // A scrollable list's hidden rows do not contribute to the main element's height.
   const contentHeight = list
@@ -269,13 +273,26 @@ function fitPicker(list?: HTMLUListElement, growOnly?: true, id = current?.id) {
     viewportHeight: window.innerHeight,
     id,
     ...(growOnly && { growOnly }),
+    ...(growIfPresented && { growIfPresented }),
   });
 }
 
-function render(preserveInteraction = false) {
+function browserListViewport(list: HTMLElement) {
+  const top = list.getBoundingClientRect().top + list.clientTop;
+  return { top, bottom: top + list.clientHeight };
+}
+
+function render(preserveInteraction = false, growIfPresented = false) {
   const focused = preserveInteraction ? document.activeElement : null;
   const urlScroll = preserveInteraction ? app.querySelector(".link-url")?.scrollTop : undefined;
-  const listScroll = preserveInteraction ? app.querySelector(".browsers")?.scrollTop : undefined;
+  const previousList = preserveInteraction ? app.querySelector<HTMLElement>(".browsers") : null;
+  const listScroll = previousList?.scrollTop;
+  let focusedBrowserWasVisible = false;
+  if (focused && previousList?.contains(focused) && previousList.clientHeight > 0) {
+    const { top, bottom } = browserListViewport(previousList);
+    const choice = focused.getBoundingClientRect();
+    focusedBrowserWasVisible = choice.bottom > top && choice.top < bottom;
+  }
   pickerEffects = undefined;
   const wasPicker = app.classList.contains("picker");
   app.classList.toggle("picker", current !== null);
@@ -348,9 +365,8 @@ function render(preserveInteraction = false) {
   focusTarget?.focus({ preventScroll: true });
   if (urlScroll !== undefined) urlRegion.scrollTop = urlScroll;
   if (listScroll !== undefined) list.scrollTop = listScroll;
-  if (focusTarget && document.activeElement === focusTarget && list.contains(focusTarget) && list.clientHeight > 0) {
-    const top = list.getBoundingClientRect().top + list.clientTop;
-    const bottom = top + list.clientHeight;
+  if (focusedBrowserWasVisible && focusTarget && document.activeElement === focusTarget && list.clientHeight > 0) {
+    const { top, bottom } = browserListViewport(list);
     const choice = focusTarget.getBoundingClientRect();
     // Scroll the browser list only, leaving the URL scroll and page position alone.
     if (choice.bottom <= top) {
@@ -363,7 +379,7 @@ function render(preserveInteraction = false) {
   const isCurrent = () => header.parentElement === app;
   const browserList = browsers.length ? list : undefined;
   const effects = {
-    fit: retryable(() => fitPicker(browserList, undefined, id), isCurrent),
+    fit: retryable(() => fitPicker(browserList, undefined, id, growIfPresented), isCurrent),
     grow: retryable(() => fitPicker(browserList, true, id), isCurrent),
     icons: !isWindows && icons.size ? retryable(() => loadIcons(id, icons), isCurrent) : undefined,
   };

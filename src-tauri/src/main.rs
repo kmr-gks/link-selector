@@ -212,17 +212,26 @@ fn fit_picker(
     viewport_height: Option<u32>,
     id: Option<u64>,
     grow_only: Option<bool>,
+    grow_if_presented: Option<bool>,
 ) -> tauri::Result<()> {
     let grow_only = grow_only.unwrap_or(false);
     let pending = window.state::<Mutex<PendingLinks>>();
-    let preferred = if let Some(id) = id {
+    let (preferred, grow_only) = if let Some(id) = id {
         let pending = pending.lock().unwrap();
-        if !pending.can_fit(window.label(), Some(id), grow_only) {
+        let Some(grow_only) = pending.fit_growth_mode(
+            window.label(),
+            id,
+            grow_only,
+            grow_if_presented.unwrap_or(false),
+        ) else {
             return Ok(());
-        }
-        pending
-            .get_with_id(window.label(), id)
-            .and_then(|link| link.preferred_size)
+        };
+        (
+            pending
+                .get_with_id(window.label(), id)
+                .and_then(|link| link.preferred_size),
+            grow_only,
+        )
     } else {
         if !pending
             .lock()
@@ -231,11 +240,14 @@ fn fit_picker(
         {
             return Ok(());
         }
-        window
-            .state::<Mutex<PickerSize>>()
-            .lock()
-            .unwrap()
-            .preferred
+        (
+            window
+                .state::<Mutex<PickerSize>>()
+                .lock()
+                .unwrap()
+                .preferred,
+            grow_only,
+        )
     };
     if window.is_maximized()? || window.is_fullscreen()? || window.is_minimized()? {
         let mut pending = pending.lock().unwrap();
@@ -738,7 +750,7 @@ fn show_window(window: &WebviewWindow) {
             |(_, size)| size,
         );
         if preferred.is_some() {
-            let _ = fit_picker(window.clone(), None, None, id, None);
+            let _ = fit_picker(window.clone(), None, None, id, None, None);
         }
     }
     let _ = window.unminimize();
@@ -828,7 +840,7 @@ fn main() {
             app.manage(Mutex::new(size));
             if has_preferred_size {
                 if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
-                    let _ = fit_picker(window, None, None, None, None);
+                    let _ = fit_picker(window, None, None, None, None, None);
                 }
             }
             Ok(())
