@@ -182,6 +182,7 @@ impl PendingLinks {
     pub fn defer_fit_growth(&mut self, window: &str, id: u64) {
         if let Some(link) = self.by_window.get_mut(window).filter(|link| link.id == id) {
             link.fit_growth_waiting_for_restore = true;
+            link.resize = ResizeTracking::AwaitingNormalSize;
         }
     }
 
@@ -190,10 +191,23 @@ impl PendingLinks {
             .is_some_and(|link| link.fit_growth_waiting_for_restore)
     }
 
-    pub fn take_deferred_fit_growth(&mut self, window: &str) -> bool {
-        self.by_window
-            .get_mut(window)
-            .is_some_and(|link| std::mem::take(&mut link.fit_growth_waiting_for_restore))
+    pub fn take_deferred_fit_growth(
+        &mut self,
+        window: &str,
+        restored_size: Option<Dimensions>,
+    ) -> bool {
+        let Some(link) = self.by_window.get_mut(window) else {
+            return false;
+        };
+        if !std::mem::take(&mut link.fit_growth_waiting_for_restore) {
+            return false;
+        }
+        if matches!(link.resize, ResizeTracking::AwaitingNormalSize) {
+            if let Some(size) = restored_size.filter(|size| size.is_valid()) {
+                link.resize = ResizeTracking::Presented(size);
+            }
+        }
+        true
     }
 
     pub fn track_loading_size(&mut self, window: &str, id: u64, size: Dimensions) {
@@ -1080,9 +1094,41 @@ mod tests {
         assert!(!links.fit_growth_is_deferred(MAIN_WINDOW));
         links.defer_fit_growth(MAIN_WINDOW, 1);
         assert!(links.fit_growth_is_deferred(MAIN_WINDOW));
-        assert!(!links.take_deferred_fit_growth("picker-2"));
-        assert!(links.take_deferred_fit_growth(MAIN_WINDOW));
-        assert!(!links.take_deferred_fit_growth(MAIN_WINDOW));
+        assert!(!links.take_deferred_fit_growth("picker-2", None));
+        assert!(links.take_deferred_fit_growth(MAIN_WINDOW, None));
+        assert!(!links.take_deferred_fit_growth(MAIN_WINDOW, None));
+    }
+
+    #[test]
+    fn deferred_candidate_growth_uses_the_restored_size_as_its_baseline() {
+        let previous = Dimensions {
+            width: 460.0,
+            height: 550.0,
+        };
+        let restored = Dimensions {
+            height: 500.0,
+            ..previous
+        };
+        for measured_size in [Some(restored), None] {
+            let mut links = PendingLinks::default();
+            links.add([url("https://example.com/")], None);
+            links.set_presented(MAIN_WINDOW, 1, previous);
+            links.track_restored_size(MAIN_WINDOW, 1);
+            links.defer_fit_growth(MAIN_WINDOW, 1);
+
+            assert!(links.take_deferred_fit_growth(MAIN_WINDOW, measured_size));
+            assert!(!links.record_resize(MAIN_WINDOW, restored));
+            assert_eq!(links.get(MAIN_WINDOW).unwrap().preferred_size, None);
+            assert_eq!(
+                links.fit_growth_mode(MAIN_WINDOW, 1, false, true),
+                Some(true)
+            );
+            assert!(links.record_resize(MAIN_WINDOW, previous));
+            assert_eq!(
+                links.get(MAIN_WINDOW).unwrap().preferred_size,
+                Some(previous)
+            );
+        }
     }
 
     #[test]

@@ -217,7 +217,7 @@ fn fit_picker(
     let grow_only = grow_only.unwrap_or(false);
     let grow_if_presented = grow_if_presented.unwrap_or(false);
     let pending = window.state::<Mutex<PendingLinks>>();
-    let (preferred, grow_only) = if let Some(id) = id {
+    let (preferred, mut grow_only) = if let Some(id) = id {
         let pending = pending.lock().unwrap();
         let Some(grow_only) =
             pending.fit_growth_mode(window.label(), id, grow_only, grow_if_presented)
@@ -266,12 +266,6 @@ fn fit_picker(
         }
         return Ok(false);
     }
-    if grow_if_presented {
-        pending
-            .lock()
-            .unwrap()
-            .take_deferred_fit_growth(window.label());
-    }
     let Some(monitor) = window.current_monitor()? else {
         return Ok(false);
     };
@@ -290,6 +284,14 @@ fn fit_picker(
     let area = monitor.work_area();
     let max_height = area.size.height.saturating_sub(frame_height);
     let scale = window.scale_factor()?;
+    if grow_if_presented
+        && pending
+            .lock()
+            .unwrap()
+            .take_deferred_fit_growth(window.label(), Some(dimensions(inner, scale)))
+    {
+        grow_only = true;
+    }
     let max_width = area.size.width.saturating_sub(frame_width);
     let height = if let Some(size) = preferred {
         (size.height * scale).ceil() as u32
@@ -437,11 +439,6 @@ fn record_picker_position(window: &tauri::Window, focused: bool) {
     let is_normal = !picker_window_is_maximized(window)
         && !window.is_fullscreen().unwrap_or(true)
         && !window.is_minimized().unwrap_or(true);
-    let retry_growth = is_normal
-        && pending
-            .lock()
-            .unwrap()
-            .take_deferred_fit_growth(window.label());
     let normal_size = if is_normal {
         window
             .inner_size()
@@ -451,6 +448,11 @@ fn record_picker_position(window: &tauri::Window, focused: bool) {
     } else {
         None
     };
+    let retry_growth = is_normal
+        && pending
+            .lock()
+            .unwrap()
+            .take_deferred_fit_growth(window.label(), normal_size);
     let retry_position = window.outer_position().ok().is_some_and(|position| {
         pending.lock().unwrap().record_move(
             window.label(),
