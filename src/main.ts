@@ -16,6 +16,12 @@ interface Picker {
   waiting: number;
 }
 
+interface ListScrollCorrection {
+  originalScroll: number;
+  correctedScroll: number;
+  originalHeight: number;
+}
+
 const isWindows = navigator.userAgent.includes("Windows");
 const app = document.querySelector<HTMLElement>("#app")!;
 const windowLabel = getCurrentWindow().label;
@@ -25,6 +31,7 @@ let requestNumber = 0;
 let refreshTimeout: number | undefined;
 let refreshInFlight: Promise<void> | undefined;
 let pendingListGrowthId: number | undefined;
+let listScrollCorrection: ListScrollCorrection | undefined;
 let growthScrollObserver: ResizeObserver | undefined;
 let launchingLinkId: number | undefined;
 let statusMessage = "";
@@ -59,7 +66,7 @@ function button(label: string, className: string, action: () => void) {
 }
 
 function showLoadError(message: string, retry: () => Promise<void>) {
-  growthScrollObserver?.disconnect();
+  clearListScrollCorrection();
   pickerEffects = undefined;
   app.classList.remove("picker");
   const error = element("p", "instructions", message);
@@ -287,41 +294,68 @@ function browserListViewport(list: HTMLElement) {
   return { top, bottom: top + list.clientHeight };
 }
 
-function preserveScrollAfterGrowth(
+function clearListScrollCorrection() {
+  growthScrollObserver?.disconnect();
+  growthScrollObserver = undefined;
+  listScrollCorrection = undefined;
+}
+
+function clampListScroll(list: HTMLElement, scroll: number) {
+  return Math.min(scroll, Math.max(0, list.scrollHeight - list.clientHeight));
+}
+
+function listStillAtCorrectedScroll(list: HTMLElement, correction: ListScrollCorrection) {
+  // A taller viewport can clamp scrollTop before ResizeObserver runs.
+  return Math.abs(list.scrollTop - clampListScroll(list, correction.correctedScroll)) < 1;
+}
+
+function observeListScrollCorrection(
   list: HTMLUListElement,
   choice: HTMLElement,
-  originalScroll: number,
-  correctedScroll: number,
-  originalHeight: number,
+  correction: ListScrollCorrection,
 ) {
+  listScrollCorrection = correction;
+  function cancelCorrection() {
+    if (listScrollCorrection === correction) clearListScrollCorrection();
+  }
   function restore() {
-    if (list.clientHeight <= originalHeight) return false;
-    if (document.activeElement === choice && list.scrollTop === correctedScroll) {
+    if (listScrollCorrection !== correction) return;
+    if (document.activeElement !== choice || !listStillAtCorrectedScroll(list, correction)) {
+      cancelCorrection();
+    } else if (list.clientHeight > correction.originalHeight) {
       const { top, bottom } = browserListViewport(list);
       const bounds = choice.getBoundingClientRect();
-      const offset = correctedScroll - originalScroll;
+      const originalScroll = clampListScroll(list, correction.originalScroll);
+      const offset = list.scrollTop - originalScroll;
       if (bounds.bottom + offset > top && bounds.top + offset < bottom) {
+        cancelCorrection();
         list.scrollTop = originalScroll;
       }
     }
-    return true;
   }
 
-  if (restore()) return;
-  growthScrollObserver?.disconnect();
-  const observer = new ResizeObserver(() => {
-    if (restore()) observer.disconnect();
-  });
-  growthScrollObserver = observer;
-  observer.observe(list);
+  choice.addEventListener("blur", cancelCorrection, { once: true });
+  list.addEventListener("wheel", cancelCorrection, { once: true, passive: true });
+  list.addEventListener("touchmove", cancelCorrection, { once: true, passive: true });
+  list.addEventListener("scroll", () => {
+    if (!listStillAtCorrectedScroll(list, correction)) cancelCorrection();
+  }, { passive: true });
+  // Actual layout may change through any fitting request, before its IPC reply.
+  restore();
+  if (listScrollCorrection === correction && typeof ResizeObserver !== "undefined") {
+    growthScrollObserver = new ResizeObserver(restore);
+    growthScrollObserver.observe(list);
+  }
 }
 
 function render(preserveInteraction = false) {
-  growthScrollObserver?.disconnect();
   const focused = preserveInteraction ? document.activeElement : null;
   const urlScroll = preserveInteraction ? app.querySelector(".link-url")?.scrollTop : undefined;
   const previousList = preserveInteraction ? app.querySelector<HTMLElement>(".browsers") : null;
   const listScroll = previousList?.scrollTop;
+  const previousCorrection = previousList?.contains(focused) && listScrollCorrection &&
+    listStillAtCorrectedScroll(previousList, listScrollCorrection) ? listScrollCorrection : undefined;
+  clearListScrollCorrection();
   let focusedBrowserWasVisible = false;
   if (focused && previousList?.contains(focused) && previousList.clientHeight > 0) {
     const { top, bottom } = browserListViewport(previousList);
@@ -401,8 +435,7 @@ function render(preserveInteraction = false) {
   focusTarget?.focus({ preventScroll: true });
   if (urlScroll !== undefined) urlRegion.scrollTop = urlScroll;
   if (listScroll !== undefined) list.scrollTop = listScroll;
-  const originalScroll = list.scrollTop;
-  const originalHeight = list.clientHeight;
+  const restoredScroll = list.scrollTop;
   if (focusedBrowserWasVisible && focusTarget && document.activeElement === focusTarget && list.clientHeight > 0) {
     const { top, bottom } = browserListViewport(list);
     const choice = focusTarget.getBoundingClientRect();
@@ -414,17 +447,22 @@ function render(preserveInteraction = false) {
     }
   }
   const correctedScroll = list.scrollTop;
+  if (focusTarget && document.activeElement === focusTarget &&
+    (previousCorrection || (growIfPresented && correctedScroll !== restoredScroll))) {
+    observeListScrollCorrection(list, focusTarget, {
+      originalScroll: previousCorrection?.originalScroll ?? restoredScroll,
+      correctedScroll,
+      originalHeight: previousCorrection?.originalHeight ?? list.clientHeight,
+    });
+  }
   if (isMainWindow) acknowledgePicker(id);
   const isCurrent = () => header.parentElement === app;
   const browserList = browsers.length ? list : undefined;
   const effects = {
     fit: retryable(async () => {
-      const expanded = await fitPicker(browserList, undefined, id, growIfPresented);
+      await fitPicker(browserList, undefined, id, growIfPresented);
       if (!isCurrent()) return;
       if (growIfPresented) pendingListGrowthId = undefined;
-      if (expanded && growIfPresented && focusTarget && originalScroll !== correctedScroll) {
-        preserveScrollAfterGrowth(list, focusTarget, originalScroll, correctedScroll, originalHeight);
-      }
     }, isCurrent),
     grow: retryable(() => fitPicker(browserList, true, id), isCurrent),
     icons: !isWindows && icons.size ? retryable(() => loadIcons(id, icons), isCurrent) : undefined,

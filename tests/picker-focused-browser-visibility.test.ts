@@ -20,8 +20,11 @@ it.each([
   { shift: 0, before: 220, after: 220 },
   { shift: 70, before: 120, after: 150, expanded: true, finalScroll: 120 },
   { shift: 70, before: 120, after: 150, expanded: true, manualScroll: 140, finalScroll: 140 },
+  { shift: 70, before: 120, after: 150, expanded: true, clamped: true, finalScroll: 120 },
+  { shift: 70, before: 120, after: 150, expanded: true, clamped: true, wheel: true, finalScroll: 130 },
+  { shift: 70, before: 120, after: 150, expanded: true, redraw: true, finalScroll: 120 },
 ])("preserves list visibility with scroll $before and row movement $shift", async ({
-  shift, before, after, expanded, manualScroll, finalScroll,
+  shift, before, after, expanded, manualScroll, finalScroll, clamped, wheel, redraw,
 }) => {
   document.body.innerHTML = '<main id="app"></main>';
   const choice = { id: "kept", name: "Chosen browser" };
@@ -51,6 +54,9 @@ it.each([
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
     return this.matches(".browsers") ? height : 0;
   });
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+    return this.matches(".browsers") ? (clamped ? 270 : 500) : 0;
+  });
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     if (this.matches(".browsers")) return new DOMRect(0, 10, 300, 100);
     const list = this.closest(".browsers");
@@ -73,8 +79,22 @@ it.each([
   expect(document.querySelector(".link-url")!.scrollTop).toBe(51);
   if (expanded) {
     await vi.waitFor(() => expect(resize).toBeDefined());
+    if (redraw) {
+      const previousButton = focusedBrowser();
+      state = { ...updated, browsers: [others[1], { ...choice, name: "Renamed browser" }, others[0]] };
+      refresh();
+      await vi.waitFor(() => expect(focusedBrowser()).not.toBe(previousButton));
+      expect(document.activeElement).toBe(focusedBrowser());
+      expect(document.querySelector(".browsers")!.scrollTop).toBe(after);
+    }
+    if (wheel) document.querySelector(".browsers")!.dispatchEvent(new WheelEvent("wheel", { deltaY: -20 }));
     if (manualScroll !== undefined) document.querySelector(".browsers")!.scrollTop = manualScroll;
     height = 140;
+    if (clamped) {
+      const list = document.querySelector(".browsers")!;
+      list.scrollTop = list.scrollHeight - list.clientHeight;
+      list.dispatchEvent(new Event("scroll"));
+    }
     resize();
     expect(document.querySelector(".browsers")!.scrollTop).toBe(finalScroll);
     expect(document.activeElement).toBe(focusedBrowser());
