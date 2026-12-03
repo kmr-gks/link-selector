@@ -24,6 +24,8 @@ let current: Picker | null = null;
 let requestNumber = 0;
 let refreshTimeout: number | undefined;
 let refreshInFlight: Promise<void> | undefined;
+let pendingListGrowthId: number | undefined;
+let growthScrollObserver: ResizeObserver | undefined;
 let launchingLinkId: number | undefined;
 let statusMessage = "";
 let closingLinkId: number | undefined;
@@ -57,6 +59,7 @@ function button(label: string, className: string, action: () => void) {
 }
 
 function showLoadError(message: string, retry: () => Promise<void>) {
+  growthScrollObserver?.disconnect();
   pickerEffects = undefined;
   app.classList.remove("picker");
   const error = element("p", "instructions", message);
@@ -115,8 +118,10 @@ async function fetchPicker(retryDelay?: number) {
     if (view?.id !== closingLinkId) closingLinkId = undefined;
     if (view?.id !== current?.id) statusMessage = "";
     current = view;
+    if (pendingListGrowthId !== view?.id) pendingListGrowthId = undefined;
     if (view && previous && view.id === previous.id && view.url === previous.url) {
-      render(true, view.browsers.length > previous.browsers.length);
+      if (view.browsers.length > previous.browsers.length) pendingListGrowthId = view.id;
+      render(true);
     } else {
       render();
     }
@@ -268,7 +273,7 @@ function fitPicker(list?: HTMLUListElement, growOnly?: true, id = current?.id, g
   const contentHeight = list
     ? app.scrollHeight + list.scrollHeight - list.clientHeight
     : current ? app.scrollHeight : null;
-  return invoke("fit_picker", {
+  return invoke<boolean>("fit_picker", {
     contentHeight,
     viewportHeight: window.innerHeight,
     id,
@@ -282,7 +287,37 @@ function browserListViewport(list: HTMLElement) {
   return { top, bottom: top + list.clientHeight };
 }
 
-function render(preserveInteraction = false, growIfPresented = false) {
+function preserveScrollAfterGrowth(
+  list: HTMLUListElement,
+  choice: HTMLElement,
+  originalScroll: number,
+  correctedScroll: number,
+  originalHeight: number,
+) {
+  function restore() {
+    if (list.clientHeight <= originalHeight) return false;
+    if (document.activeElement === choice && list.scrollTop === correctedScroll) {
+      const { top, bottom } = browserListViewport(list);
+      const bounds = choice.getBoundingClientRect();
+      const offset = correctedScroll - originalScroll;
+      if (bounds.bottom + offset > top && bounds.top + offset < bottom) {
+        list.scrollTop = originalScroll;
+      }
+    }
+    return true;
+  }
+
+  if (restore()) return;
+  growthScrollObserver?.disconnect();
+  const observer = new ResizeObserver(() => {
+    if (restore()) observer.disconnect();
+  });
+  growthScrollObserver = observer;
+  observer.observe(list);
+}
+
+function render(preserveInteraction = false) {
+  growthScrollObserver?.disconnect();
   const focused = preserveInteraction ? document.activeElement : null;
   const urlScroll = preserveInteraction ? app.querySelector(".link-url")?.scrollTop : undefined;
   const previousList = preserveInteraction ? app.querySelector<HTMLElement>(".browsers") : null;
@@ -317,6 +352,7 @@ function render(preserveInteraction = false, growIfPresented = false) {
   }
 
   const { id, url, browsers } = current;
+  const growIfPresented = pendingListGrowthId === id;
   status.textContent = statusText();
   const list = element("ul", "browsers");
   list.setAttribute("aria-label", "インストール済みブラウザ");
@@ -365,6 +401,8 @@ function render(preserveInteraction = false, growIfPresented = false) {
   focusTarget?.focus({ preventScroll: true });
   if (urlScroll !== undefined) urlRegion.scrollTop = urlScroll;
   if (listScroll !== undefined) list.scrollTop = listScroll;
+  const originalScroll = list.scrollTop;
+  const originalHeight = list.clientHeight;
   if (focusedBrowserWasVisible && focusTarget && document.activeElement === focusTarget && list.clientHeight > 0) {
     const { top, bottom } = browserListViewport(list);
     const choice = focusTarget.getBoundingClientRect();
@@ -375,11 +413,19 @@ function render(preserveInteraction = false, growIfPresented = false) {
       list.scrollTop += Math.min(choice.bottom, choice.top + list.clientHeight) - bottom;
     }
   }
+  const correctedScroll = list.scrollTop;
   if (isMainWindow) acknowledgePicker(id);
   const isCurrent = () => header.parentElement === app;
   const browserList = browsers.length ? list : undefined;
   const effects = {
-    fit: retryable(() => fitPicker(browserList, undefined, id, growIfPresented), isCurrent),
+    fit: retryable(async () => {
+      const expanded = await fitPicker(browserList, undefined, id, growIfPresented);
+      if (!isCurrent()) return;
+      if (growIfPresented) pendingListGrowthId = undefined;
+      if (expanded && growIfPresented && focusTarget && originalScroll !== correctedScroll) {
+        preserveScrollAfterGrowth(list, focusTarget, originalScroll, correctedScroll, originalHeight);
+      }
+    }, isCurrent),
     grow: retryable(() => fitPicker(browserList, true, id), isCurrent),
     icons: !isWindows && icons.size ? retryable(() => loadIcons(id, icons), isCurrent) : undefined,
   };

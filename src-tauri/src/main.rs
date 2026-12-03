@@ -213,18 +213,16 @@ fn fit_picker(
     id: Option<u64>,
     grow_only: Option<bool>,
     grow_if_presented: Option<bool>,
-) -> tauri::Result<()> {
+) -> tauri::Result<bool> {
     let grow_only = grow_only.unwrap_or(false);
+    let grow_if_presented = grow_if_presented.unwrap_or(false);
     let pending = window.state::<Mutex<PendingLinks>>();
     let (preferred, grow_only) = if let Some(id) = id {
         let pending = pending.lock().unwrap();
-        let Some(grow_only) = pending.fit_growth_mode(
-            window.label(),
-            id,
-            grow_only,
-            grow_if_presented.unwrap_or(false),
-        ) else {
-            return Ok(());
+        let Some(grow_only) =
+            pending.fit_growth_mode(window.label(), id, grow_only, grow_if_presented)
+        else {
+            return Ok(false);
         };
         (
             pending
@@ -238,7 +236,7 @@ fn fit_picker(
             .unwrap()
             .can_fit(window.label(), None, grow_only)
         {
-            return Ok(());
+            return Ok(false);
         }
         (
             window
@@ -253,18 +251,29 @@ fn fit_picker(
         let mut pending = pending.lock().unwrap();
         if let Some(id) = id {
             pending.track_restored_size(window.label(), id);
+            if grow_if_presented && preferred.is_none() {
+                pending.defer_fit_growth(window.label(), id);
+            }
         }
-        if pending.fit_needs_position(window.label(), id, false) {
+        if pending.fit_growth_is_deferred(window.label())
+            || pending.fit_needs_position(window.label(), id, false)
+        {
             // Keep the frontend retry pending until the normal position can be checked.
             return Err(tauri::Error::Io(std::io::Error::new(
                 std::io::ErrorKind::WouldBlock,
-                "Picker position can be checked after restoring the window",
+                "Picker layout can be adjusted after restoring the window",
             )));
         }
-        return Ok(());
+        return Ok(false);
+    }
+    if grow_if_presented {
+        pending
+            .lock()
+            .unwrap()
+            .take_deferred_fit_growth(window.label());
     }
     let Some(monitor) = window.current_monitor()? else {
-        return Ok(());
+        return Ok(false);
     };
     let default_height = window
         .app_handle()
@@ -304,7 +313,7 @@ fn fit_picker(
         .min(max_width);
     let mut height = height.min(max_height);
     if width == 0 || height == 0 {
-        return Ok(());
+        return Ok(false);
     }
 
     let position_pending = pending
@@ -313,7 +322,7 @@ fn fit_picker(
         .fit_needs_position(window.label(), id, false);
     if grow_only && height <= inner.height {
         if !position_pending {
-            return Ok(());
+            return Ok(false);
         }
         // Retry the placement of the current frame without shrinking it.
         width = inner.width;
@@ -386,7 +395,7 @@ fn fit_picker(
             );
         }
     }
-    result
+    result.map(|()| height > inner.height)
 }
 
 fn dimensions(size: PhysicalSize<u32>, scale: f64) -> Dimensions {
@@ -416,7 +425,9 @@ fn record_picker_position(window: &tauri::Window, focused: bool) {
     {
         let pending = pending.lock().unwrap();
         let id = pending.get(window.label()).map(|link| link.id);
-        if !pending.fit_needs_position(window.label(), id, false) {
+        if !pending.fit_needs_position(window.label(), id, false)
+            && !pending.fit_growth_is_deferred(window.label())
+        {
             return;
         }
     }
@@ -426,9 +437,11 @@ fn record_picker_position(window: &tauri::Window, focused: bool) {
     let is_normal = !picker_window_is_maximized(window)
         && !window.is_fullscreen().unwrap_or(true)
         && !window.is_minimized().unwrap_or(true);
-    let Ok(position) = window.outer_position() else {
-        return;
-    };
+    let retry_growth = is_normal
+        && pending
+            .lock()
+            .unwrap()
+            .take_deferred_fit_growth(window.label());
     let normal_size = if is_normal {
         window
             .inner_size()
@@ -438,14 +451,16 @@ fn record_picker_position(window: &tauri::Window, focused: bool) {
     } else {
         None
     };
-    let retry = pending.lock().unwrap().record_move(
-        window.label(),
-        position,
-        is_normal,
-        focused,
-        normal_size,
-    );
-    if retry {
+    let retry_position = window.outer_position().ok().is_some_and(|position| {
+        pending.lock().unwrap().record_move(
+            window.label(),
+            position,
+            is_normal,
+            focused,
+            normal_size,
+        )
+    });
+    if retry_growth || retry_position {
         let _ = window.emit_to(window.label(), "picker-changed", None::<u64>);
     }
 }

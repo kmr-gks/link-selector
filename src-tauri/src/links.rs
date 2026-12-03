@@ -65,6 +65,7 @@ pub struct Link {
     fit_padding: Option<f64>,
     fit_position_pending: Option<PhysicalPosition<i32>>,
     fit_position_waiting_for_restore: bool,
+    fit_growth_waiting_for_restore: bool,
     pub slot: usize,
     launch: LaunchState,
 }
@@ -113,6 +114,7 @@ impl PendingLinks {
                     fit_padding: None,
                     fit_position_pending: None,
                     fit_position_waiting_for_restore: false,
+                    fit_growth_waiting_for_restore: false,
                     slot,
                     launch: LaunchState::Idle,
                 },
@@ -170,9 +172,28 @@ impl PendingLinks {
         grow_if_presented: bool,
     ) -> Option<bool> {
         let link = self.get_with_id(window, id)?;
-        let grow =
-            grow_only || (grow_if_presented && matches!(link.resize, ResizeTracking::Presented(_)));
+        let grow = grow_only
+            || (grow_if_presented
+                && link.preferred_size.is_none()
+                && matches!(link.resize, ResizeTracking::Presented(_)));
         self.can_fit(window, Some(id), grow).then_some(grow)
+    }
+
+    pub fn defer_fit_growth(&mut self, window: &str, id: u64) {
+        if let Some(link) = self.by_window.get_mut(window).filter(|link| link.id == id) {
+            link.fit_growth_waiting_for_restore = true;
+        }
+    }
+
+    pub fn fit_growth_is_deferred(&self, window: &str) -> bool {
+        self.get(window)
+            .is_some_and(|link| link.fit_growth_waiting_for_restore)
+    }
+
+    pub fn take_deferred_fit_growth(&mut self, window: &str) -> bool {
+        self.by_window
+            .get_mut(window)
+            .is_some_and(|link| std::mem::take(&mut link.fit_growth_waiting_for_restore))
     }
 
     pub fn track_loading_size(&mut self, window: &str, id: u64, size: Dimensions) {
@@ -368,6 +389,7 @@ impl PendingLinks {
         link.fit_padding = None;
         link.fit_position_pending = None;
         link.fit_position_waiting_for_restore = false;
+        link.fit_growth_waiting_for_restore = false;
         self.by_window.insert(MAIN_WINDOW.to_owned(), link);
         true
     }
@@ -1045,6 +1067,39 @@ mod tests {
         assert_eq!(links.fit_growth_mode(MAIN_WINDOW, 1, false, true), None);
         assert_eq!(
             links.fit_growth_mode("picker-2", 2, false, true),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn candidate_growth_waits_for_restoration_on_the_same_picker() {
+        let mut links = PendingLinks::default();
+        let url = url("https://example.com/");
+        links.add([url.clone(), url], None);
+        links.defer_fit_growth(MAIN_WINDOW, 2);
+        assert!(!links.fit_growth_is_deferred(MAIN_WINDOW));
+        links.defer_fit_growth(MAIN_WINDOW, 1);
+        assert!(links.fit_growth_is_deferred(MAIN_WINDOW));
+        assert!(!links.take_deferred_fit_growth("picker-2"));
+        assert!(links.take_deferred_fit_growth(MAIN_WINDOW));
+        assert!(!links.take_deferred_fit_growth(MAIN_WINDOW));
+    }
+
+    #[test]
+    fn additional_choices_preserve_the_pending_placement_of_a_manually_sized_picker() {
+        let mut links = PendingLinks::default();
+        let size = Dimensions {
+            width: 460.0,
+            height: 550.0,
+        };
+        let position = PhysicalPosition::new(120, 360);
+        links.add([url("https://example.com/")], Some(size));
+        links.set_presented(MAIN_WINDOW, 1, size);
+        links.record_fit_failure(MAIN_WINDOW, 1, size, size, false, Some(position));
+        links.track_restored_size(MAIN_WINDOW, 1);
+        assert!(links.record_move(MAIN_WINDOW, position, true, false, Some(size)));
+        assert_eq!(
+            links.fit_growth_mode(MAIN_WINDOW, 1, false, true),
             Some(false)
         );
     }

@@ -9,6 +9,7 @@ vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: "pi
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.resetModules();
 });
 
@@ -17,7 +18,11 @@ it.each([
   { shift: -80, before: 120, after: 70 },
   { shift: 20, before: 120, after: 120 },
   { shift: 0, before: 220, after: 220 },
-])("preserves list visibility with scroll $before and row movement $shift", async ({ shift, before, after }) => {
+  { shift: 70, before: 120, after: 150, expanded: true, finalScroll: 120 },
+  { shift: 70, before: 120, after: 150, expanded: true, manualScroll: 140, finalScroll: 140 },
+])("preserves list visibility with scroll $before and row movement $shift", async ({
+  shift, before, after, expanded, manualScroll, finalScroll,
+}) => {
   document.body.innerHTML = '<main id="app"></main>';
   const choice = { id: "kept", name: "Chosen browser" };
   const others = [{ id: "a", name: "Browser A" }, { id: "b", name: "Browser B" }];
@@ -25,16 +30,26 @@ it.each([
   const updated = { ...initial, browsers: [others[1], choice, others[0]] };
   let state = initial;
   let refresh!: () => void;
+  let resize!: () => void;
+  let height = 100;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { resize = callback; }
+    observe() {}
+    disconnect() {}
+  });
   vi.mocked(listenPickerEvent).mockImplementation(async (event, callback) => {
     refresh = () => callback({ id: 1, event, payload: null as never });
   });
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "picker_state") return state as never;
+    if (command === "fit_picker") {
+      return !!(expanded && (args as { growIfPresented?: boolean }).growIfPresented) as never;
+    }
     if (command === "picker_icons") return {} as never;
     return undefined as never;
   });
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
-    return this.matches(".browsers") ? 100 : 0;
+    return this.matches(".browsers") ? height : 0;
   });
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     if (this.matches(".browsers")) return new DOMRect(0, 10, 300, 100);
@@ -56,4 +71,12 @@ it.each([
   expect(document.activeElement).toBe(focusedBrowser());
   expect(document.querySelector(".browsers")!.scrollTop).toBe(after);
   expect(document.querySelector(".link-url")!.scrollTop).toBe(51);
+  if (expanded) {
+    await vi.waitFor(() => expect(resize).toBeDefined());
+    if (manualScroll !== undefined) document.querySelector(".browsers")!.scrollTop = manualScroll;
+    height = 140;
+    resize();
+    expect(document.querySelector(".browsers")!.scrollTop).toBe(finalScroll);
+    expect(document.activeElement).toBe(focusedBrowser());
+  }
 });
