@@ -205,6 +205,13 @@ fn open_settings() -> Result<(), String> {
     platform::open_settings().map_err(|_| "システム設定を開けませんでした。".to_owned())
 }
 
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FitOutcome {
+    expanded_viewport_height: Option<f64>,
+    retry_position: bool,
+}
+
 #[tauri::command]
 fn fit_picker(
     window: WebviewWindow,
@@ -213,7 +220,7 @@ fn fit_picker(
     id: Option<u64>,
     grow_only: Option<bool>,
     grow_if_presented: Option<bool>,
-) -> tauri::Result<bool> {
+) -> tauri::Result<FitOutcome> {
     let grow_only = grow_only.unwrap_or(false);
     let grow_if_presented = grow_if_presented.unwrap_or(false);
     let pending = window.state::<Mutex<PendingLinks>>();
@@ -222,7 +229,7 @@ fn fit_picker(
         let Some(grow_only) =
             pending.fit_growth_mode(window.label(), id, grow_only, grow_if_presented)
         else {
-            return Ok(false);
+            return Ok(FitOutcome::default());
         };
         (
             pending
@@ -236,7 +243,7 @@ fn fit_picker(
             .unwrap()
             .can_fit(window.label(), None, grow_only)
         {
-            return Ok(false);
+            return Ok(FitOutcome::default());
         }
         (
             window
@@ -251,9 +258,12 @@ fn fit_picker(
         let mut pending = pending.lock().unwrap();
         if let Some(id) = id {
             pending.track_restored_size(window.label(), id);
-            pending.defer_fit_growth(window.label(), id, grow_only, grow_if_presented);
+            if grow_only || !pending.defer_initial_fit(window.label(), id) {
+                pending.defer_fit_growth(window.label(), id, grow_only, grow_if_presented);
+            }
         }
         if pending.fit_growth_is_deferred(window.label())
+            || pending.initial_fit_is_deferred(window.label())
             || pending.fit_needs_position(window.label(), id, false)
         {
             // Keep the frontend retry pending until the normal position can be checked.
@@ -262,10 +272,10 @@ fn fit_picker(
                 "Picker layout can be adjusted after restoring the window",
             )));
         }
-        return Ok(false);
+        return Ok(FitOutcome::default());
     }
     let Some(monitor) = window.current_monitor()? else {
-        return Ok(false);
+        return Ok(FitOutcome::default());
     };
     let default_height = window
         .app_handle()
@@ -291,18 +301,19 @@ fn fit_picker(
         grow_only = true;
     }
     let max_width = area.size.width.saturating_sub(frame_width);
+    let measured_padding = viewport_height
+        .filter(|height| *height > 0)
+        .map(|height| (f64::from(inner.height) / scale - f64::from(height)).max(0.0));
+    let mut padding = measured_padding.unwrap_or_default();
     let height = if let Some(size) = preferred {
         (size.height * scale).ceil() as u32
     } else if let Some(content) = content_height {
-        let measured = viewport_height
-            .filter(|height| *height > 0)
-            .map(|height| (f64::from(inner.height) / scale - f64::from(height)).max(0.0));
-        let padding = id.map_or(0.0, |id| {
+        padding = id.map_or(0.0, |id| {
             window
                 .state::<Mutex<PendingLinks>>()
                 .lock()
                 .unwrap()
-                .fit_padding(window.label(), id, measured)
+                .fit_padding(window.label(), id, measured_padding)
         });
         ((f64::from(content) + padding).max(default_height) * scale).ceil() as u32
     } else {
@@ -313,7 +324,7 @@ fn fit_picker(
         .min(max_width);
     let mut height = height.min(max_height);
     if width == 0 || height == 0 {
-        return Ok(false);
+        return Ok(FitOutcome::default());
     }
 
     let position_pending = pending
@@ -322,7 +333,7 @@ fn fit_picker(
         .fit_needs_position(window.label(), id, false);
     if grow_only && height <= inner.height {
         if !position_pending {
-            return Ok(false);
+            return Ok(FitOutcome::default());
         }
         // Retry the placement of the current frame without shrinking it.
         width = inner.width;
@@ -366,9 +377,13 @@ fn fit_picker(
             .set_presented(window.label(), id, target_dimensions);
     }
     let mut position_pending = None;
+    let mut outcome = FitOutcome::default();
     let result = (|| {
         if size_changed {
             window.set_size(target)?;
+            if height > inner.height {
+                outcome.expanded_viewport_height = Some(f64::from(height) / scale - padding);
+            }
         }
         if let Some((before_resize, target_position)) = target_position {
             position_pending = Some(before_resize);
@@ -394,8 +409,12 @@ fn fit_picker(
                 position_pending,
             );
         }
+        if outcome.expanded_viewport_height.is_some() {
+            outcome.retry_position = true;
+            return Ok(outcome);
+        }
     }
-    result.map(|()| height > inner.height)
+    result.map(|()| outcome)
 }
 
 fn dimensions(size: PhysicalSize<u32>, scale: f64) -> Dimensions {
@@ -427,6 +446,7 @@ fn record_picker_position(window: &tauri::Window, focused: bool) {
         let id = pending.get(window.label()).map(|link| link.id);
         if !pending.fit_needs_position(window.label(), id, false)
             && !pending.fit_growth_is_deferred(window.label())
+            && !pending.initial_fit_is_deferred(window.label())
         {
             return;
         }
@@ -451,6 +471,11 @@ fn record_picker_position(window: &tauri::Window, focused: bool) {
             .lock()
             .unwrap()
             .take_deferred_fit_growth(window.label(), normal_size);
+    let retry_initial = is_normal
+        && pending
+            .lock()
+            .unwrap()
+            .resume_initial_fit(window.label(), normal_size);
     let retry_position = window.outer_position().ok().is_some_and(|position| {
         pending.lock().unwrap().record_move(
             window.label(),
@@ -460,7 +485,7 @@ fn record_picker_position(window: &tauri::Window, focused: bool) {
             normal_size,
         )
     });
-    if retry_growth || retry_position {
+    if retry_initial || retry_growth || retry_position {
         let _ = window.emit_to(window.label(), "picker-changed", None::<u64>);
     }
 }

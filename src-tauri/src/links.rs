@@ -66,6 +66,7 @@ pub struct Link {
     fit_position_pending: Option<PhysicalPosition<i32>>,
     fit_position_waiting_for_restore: bool,
     fit_growth_waiting_for_restore: bool,
+    initial_fit_waiting_for_restore: bool,
     pub slot: usize,
     launch: LaunchState,
 }
@@ -115,6 +116,7 @@ impl PendingLinks {
                     fit_position_pending: None,
                     fit_position_waiting_for_restore: false,
                     fit_growth_waiting_for_restore: false,
+                    initial_fit_waiting_for_restore: false,
                     slot,
                     launch: LaunchState::Idle,
                 },
@@ -155,7 +157,8 @@ impl PendingLinks {
                     && if grow_only {
                         link.preferred_size.is_none()
                     } else {
-                        link.fit_position_pending.is_some()
+                        link.initial_fit_waiting_for_restore
+                            || link.fit_position_pending.is_some()
                             || !matches!(link.resize, ResizeTracking::Presented(_))
                     }
             }
@@ -174,6 +177,7 @@ impl PendingLinks {
         let link = self.get_with_id(window, id)?;
         let grow = grow_only
             || (grow_if_presented
+                && !link.initial_fit_waiting_for_restore
                 && link.preferred_size.is_none()
                 && matches!(link.resize, ResizeTracking::Presented(_)));
         self.can_fit(window, Some(id), grow).then_some(grow)
@@ -197,6 +201,40 @@ impl PendingLinks {
     pub fn fit_growth_is_deferred(&self, window: &str) -> bool {
         self.get(window)
             .is_some_and(|link| link.fit_growth_waiting_for_restore)
+    }
+
+    pub fn defer_initial_fit(&mut self, window: &str, id: u64) -> bool {
+        let Some(link) = self.by_window.get_mut(window).filter(|link| {
+            link.id == id
+                && link.fit_position_pending.is_none()
+                && !matches!(link.resize, ResizeTracking::Presented(_))
+        }) else {
+            return false;
+        };
+        link.initial_fit_waiting_for_restore = true;
+        true
+    }
+
+    pub fn initial_fit_is_deferred(&self, window: &str) -> bool {
+        self.get(window)
+            .is_some_and(|link| link.initial_fit_waiting_for_restore)
+    }
+
+    pub fn resume_initial_fit(&mut self, window: &str, size: Option<Dimensions>) -> bool {
+        let Some(size) = size.filter(|size| size.is_valid()) else {
+            return false;
+        };
+        let Some(link) = self
+            .by_window
+            .get_mut(window)
+            .filter(|link| link.initial_fit_waiting_for_restore)
+        else {
+            return false;
+        };
+        link.initial_fit_waiting_for_restore = false;
+        // The restored size is a baseline until the first layout fit succeeds.
+        link.resize = ResizeTracking::Loading(size);
+        true
     }
 
     pub fn take_deferred_fit_growth(
@@ -290,6 +328,7 @@ impl PendingLinks {
             link.resize = ResizeTracking::Presented(size);
             link.fit_position_pending = None;
             link.fit_position_waiting_for_restore = false;
+            link.initial_fit_waiting_for_restore = false;
         }
     }
 
@@ -412,6 +451,7 @@ impl PendingLinks {
         link.fit_position_pending = None;
         link.fit_position_waiting_for_restore = false;
         link.fit_growth_waiting_for_restore = false;
+        link.initial_fit_waiting_for_restore = false;
         self.by_window.insert(MAIN_WINDOW.to_owned(), link);
         true
     }
@@ -1091,6 +1131,39 @@ mod tests {
             links.fit_growth_mode("picker-2", 2, false, true),
             Some(false)
         );
+    }
+
+    #[test]
+    fn a_new_picker_in_a_maximized_window_still_gets_its_initial_fit_after_restore() {
+        let mut links = PendingLinks::default();
+        let url = url("https://example.com/");
+        let old_size = Dimensions {
+            width: 460.0,
+            height: 640.0,
+        };
+        links.add([url.clone()], None);
+        links.set_presented(MAIN_WINDOW, 1, old_size);
+        links.finish(MAIN_WINDOW, 1).unwrap();
+        links.add([url], None);
+
+        links.track_restored_size(MAIN_WINDOW, 2);
+        assert!(links.defer_initial_fit(MAIN_WINDOW, 2));
+        assert!(links.initial_fit_is_deferred(MAIN_WINDOW));
+        assert!(links.resume_initial_fit(MAIN_WINDOW, Some(old_size)));
+        assert!(!links.record_resize(MAIN_WINDOW, old_size));
+        assert_eq!(
+            links.fit_growth_mode(MAIN_WINDOW, 2, false, false),
+            Some(false)
+        );
+        assert_eq!(links.get(MAIN_WINDOW).unwrap().preferred_size, None);
+
+        let fitted = Dimensions {
+            height: 465.0,
+            ..old_size
+        };
+        links.set_presented(MAIN_WINDOW, 2, fitted);
+        assert!(!links.initial_fit_is_deferred(MAIN_WINDOW));
+        assert!(!links.record_resize(MAIN_WINDOW, fitted));
     }
 
     #[test]

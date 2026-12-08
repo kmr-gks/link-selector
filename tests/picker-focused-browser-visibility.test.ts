@@ -25,8 +25,11 @@ it.each([
   { shift: 70, before: 120, after: 150, expanded: true, redraw: true, finalScroll: 120 },
   { shift: 70, before: 120, after: 150, expanded: true, windowBlur: true, finalScroll: 120 },
   { shift: 70, before: 120, after: 150, expanded: false, finalScroll: 150 },
+  { shift: 70, before: 120, after: 150, expanded: true, positionRetry: true, finalScroll: 120 },
+  { shift: 90, before: 120, after: 170, expanded: true, limitedGrowth: true, finalScroll: 170 },
 ])("preserves list visibility with scroll $before and row movement $shift", async ({
   shift, before, after, expanded, manualScroll, finalScroll, clamped, wheel, redraw, windowBlur,
+  positionRetry, limitedGrowth,
 }) => {
   document.body.innerHTML = '<main id="app"></main>';
   const choice = { id: "kept", name: "Chosen browser" };
@@ -37,6 +40,8 @@ it.each([
   let refresh!: () => void;
   let resize!: () => void;
   let height = 100;
+  let growthRequests = 0;
+  vi.stubGlobal("innerHeight", height);
   vi.stubGlobal("ResizeObserver", class {
     constructor(callback: () => void) { resize = callback; }
     observe() {}
@@ -48,7 +53,10 @@ it.each([
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "picker_state") return state as never;
     if (command === "fit_picker") {
-      return !!(expanded && (args as { growIfPresented?: boolean }).growIfPresented) as never;
+      if (expanded && (args as { growIfPresented?: boolean }).growIfPresented && ++growthRequests === 1) {
+        return { expandedViewportHeight: limitedGrowth ? 120 : 140, retryPosition: !!positionRetry } as never;
+      }
+      return {} as never;
     }
     if (command === "picker_icons") return {} as never;
     return undefined as never;
@@ -95,7 +103,8 @@ it.each([
     }
     if (wheel) document.querySelector(".browsers")!.dispatchEvent(new WheelEvent("wheel", { deltaY: -20 }));
     if (manualScroll !== undefined) document.querySelector(".browsers")!.scrollTop = manualScroll;
-    height = 140;
+    height = limitedGrowth ? 120 : 140;
+    vi.stubGlobal("innerHeight", height);
     if (clamped) {
       const list = document.querySelector(".browsers")!;
       list.scrollTop = list.scrollHeight - list.clientHeight;
@@ -104,6 +113,21 @@ it.each([
     resize();
     expect(document.querySelector(".browsers")!.scrollTop).toBe(finalScroll);
     expect(document.activeElement).toBe(focusedBrowser());
+    if (positionRetry) {
+      refresh();
+      await vi.waitFor(() => expect(growthRequests).toBe(2));
+      expect(document.querySelector(".browsers")!.scrollTop).toBe(finalScroll);
+    }
+    if (limitedGrowth) {
+      height = 140;
+      vi.stubGlobal("innerHeight", height);
+      resize();
+      height = 120;
+      vi.stubGlobal("innerHeight", height);
+      resize();
+      expect(document.querySelector(".browsers")!.scrollTop).toBe(after);
+      expect(focusedBrowser().getBoundingClientRect().top).toBeLessThan(130);
+    }
     if (!expanded) {
       height = 100;
       resize();

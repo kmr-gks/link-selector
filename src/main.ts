@@ -20,7 +20,12 @@ interface ListScrollCorrection {
   originalScroll: number;
   correctedScroll: number;
   originalHeight: number;
-  expanded: boolean;
+  expandedViewportHeight?: number;
+}
+
+interface FitOutcome {
+  expandedViewportHeight?: number | null;
+  retryPosition: boolean;
 }
 
 const isWindows = navigator.userAgent.includes("Windows");
@@ -290,17 +295,18 @@ async function fitPicker(list?: HTMLUListElement, growOnly?: true, id = current?
   const contentHeight = list
     ? app.scrollHeight + list.scrollHeight - list.clientHeight
     : current ? app.scrollHeight : null;
-  const expanded = await invoke<boolean>("fit_picker", {
+  const { expandedViewportHeight, retryPosition } = await invoke<FitOutcome>("fit_picker", {
     contentHeight,
     viewportHeight: window.innerHeight,
     id,
     ...(growOnly && { growOnly }),
     ...(growIfPresented && { growIfPresented }),
-  });
-  if (expanded && current?.id === id && listScrollCorrection) {
-    listScrollCorrection.expanded = true;
+  }) ?? {};
+  if (expandedViewportHeight != null && current?.id === id && listScrollCorrection) {
+    listScrollCorrection.expandedViewportHeight = expandedViewportHeight;
     checkListScrollCorrection?.();
   }
+  if (retryPosition) throw new Error("Picker positioning needs to be retried");
 }
 
 function browserListViewport(list: HTMLElement) {
@@ -312,6 +318,7 @@ function clearListScrollCorrection() {
   growthScrollObserver?.disconnect();
   growthScrollObserver = undefined;
   listScrollCorrection = undefined;
+  if (checkListScrollCorrection) window.removeEventListener("resize", checkListScrollCorrection);
   checkListScrollCorrection = undefined;
 }
 
@@ -337,7 +344,13 @@ function observeListScrollCorrection(
     if (listScrollCorrection !== correction) return;
     if (document.activeElement !== choice || !listStillAtCorrectedScroll(list, correction)) {
       cancelCorrection();
-    } else if (correction.expanded && list.clientHeight > correction.originalHeight) {
+      return;
+    }
+    const height = correction.expandedViewportHeight;
+    if (height == null || window.innerHeight < height - 1) return;
+    // Evaluate this automatic resize once. A later manual resize cannot use it.
+    correction.expandedViewportHeight = undefined;
+    if (window.innerHeight <= height + 1 && list.clientHeight > correction.originalHeight) {
       const { top, bottom } = browserListViewport(list);
       const bounds = choice.getBoundingClientRect();
       const originalScroll = clampListScroll(list, correction.originalScroll);
@@ -359,6 +372,7 @@ function observeListScrollCorrection(
     if (!listStillAtCorrectedScroll(list, correction)) cancelCorrection();
   }, { passive: true });
   checkListScrollCorrection = restore;
+  window.addEventListener("resize", restore);
   restore();
   if (listScrollCorrection === correction && typeof ResizeObserver !== "undefined") {
     growthScrollObserver = new ResizeObserver(restore);
@@ -471,7 +485,7 @@ function render(preserveInteraction = false) {
       originalScroll: previousCorrection?.originalScroll ?? restoredScroll,
       correctedScroll,
       originalHeight: previousCorrection?.originalHeight ?? list.clientHeight,
-      expanded: previousCorrection?.expanded ?? false,
+      expandedViewportHeight: previousCorrection?.expandedViewportHeight,
     });
   }
   if (isMainWindow) acknowledgePicker(id);

@@ -48,7 +48,7 @@ it("reconciles list scroll when the already requested expansion is completed by 
         statusFits++;
         height = 140;
         observers.forEach(observer => observer());
-        return true as never;
+        return { expandedViewportHeight: window.innerHeight } as never;
       }
       // The initial fit is already satisfied, and after growth the later request
       // measures exactly the current size, so it changes no native geometry.
