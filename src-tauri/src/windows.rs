@@ -254,16 +254,25 @@ fn spawn_browser(
 
     request.submit(|| match command.spawn() {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            let Some(executable) = registered_executable(&program) else {
+            let Some((executable, search_path)) = registered_executable(&program) else {
                 return Err(error);
             };
-            Command::new(executable).args(command.get_args()).spawn()
+            let mut registered = Command::new(executable);
+            registered.args(command.get_args());
+            if let Some(mut search_path) = search_path {
+                if let Some(inherited) = std::env::var_os("PATH").filter(|path| !path.is_empty()) {
+                    search_path.push(";");
+                    search_path.push(inherited);
+                }
+                registered.env("PATH", search_path);
+            }
+            registered.spawn()
         }
         result => result,
     })
 }
 
-fn registered_executable(program: &str) -> Option<OsString> {
+fn registered_executable(program: &str) -> Option<(OsString, Option<OsString>)> {
     let path = Path::new(program);
     if path.file_name()? != path.as_os_str() {
         return None;
@@ -276,23 +285,43 @@ fn registered_executable(program: &str) -> Option<OsString> {
     let key = format!(r"{APP_PATHS}\{name}");
     for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
         for view in [0, KEY_WOW64_64KEY, KEY_WOW64_32KEY] {
-            let value = RegKey::predef(hive)
-                .open_subkey_with_flags(&key, KEY_READ | view)
-                .and_then(|app| app.get_value::<String, _>(""));
-            if let Ok(value) = value {
-                let value = value.trim().trim_matches('"');
-                if let Ok(expanded) = expand_environment(value) {
-                    let end = expanded.iter().position(|&unit| unit == 0)?;
-                    let executable = OsString::from_wide(&expanded[..end]);
-                    let path = Path::new(&executable);
-                    if path.is_absolute() && path.is_file() {
-                        return Some(executable);
-                    }
-                }
+            let Ok(app) = RegKey::predef(hive).open_subkey_with_flags(&key, KEY_READ | view) else {
+                continue;
+            };
+            let Ok(value) = app.get_value::<String, _>("") else {
+                continue;
+            };
+            let Some(mut executable) = expanded_app_path(value.trim().trim_matches('"')) else {
+                continue;
+            };
+            let path = Path::new(&executable);
+            if !path.is_absolute() {
+                continue;
+            }
+            if !path.is_file()
+                && !path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+            {
+                executable.push(".exe");
+            }
+            if Path::new(&executable).is_file() {
+                let search_path = app
+                    .get_value::<String, _>("Path")
+                    .ok()
+                    .and_then(|path| expanded_app_path(&path))
+                    .filter(|path| !path.is_empty());
+                return Some((executable, search_path));
             }
         }
     }
     None
+}
+
+fn expanded_app_path(value: &str) -> Option<OsString> {
+    let expanded = expand_environment(value).ok()?;
+    let end = expanded.iter().position(|&unit| unit == 0)?;
+    Some(OsString::from_wide(&expanded[..end]))
 }
 
 pub fn open_packaged_browser(
@@ -496,6 +525,7 @@ mod tests {
         fs::write(
             &receiver,
             r#"param([string]$Url)
+if (($env:PATH -split ';')[0] -ne $PSScriptRoot) { exit 1 }
 Start-Sleep -Milliseconds 400
 [System.IO.File]::WriteAllText((Join-Path $PSScriptRoot 'received.txt'), $Url)
 "#,
@@ -510,15 +540,18 @@ Start-Sleep -Milliseconds 400
         let (key, _) = class.root.create_subkey(&class.path).unwrap();
         key.set_value("URL Protocol", &"").unwrap();
         let (command, _) = key.create_subkey(r"shell\open\command").unwrap();
-        let powershell = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap())
-            .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
         let executable = format!("link-selector-test-{}.exe", std::process::id());
         let app_path = TestClass {
             root: RegKey::predef(HKEY_CURRENT_USER),
             path: format!(r"{APP_PATHS}\{executable}"),
         };
         let (key, _) = app_path.root.create_subkey(&app_path.path).unwrap();
-        key.set_value("", &powershell.to_string_lossy().into_owned())
+        key.set_value(
+            "",
+            &r"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell",
+        )
+        .unwrap();
+        key.set_value("Path", &scratch.path().to_string_lossy().into_owned())
             .unwrap();
         let command_line = format!(
             r#""{executable}" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{}" "%0""#,
