@@ -1,5 +1,8 @@
 use crate::{BrowserChoice, LaunchError, LaunchRequest};
-use std::{collections::HashSet, io, process::Command};
+use std::{
+    collections::HashSet, ffi::OsString, io, os::windows::ffi::OsStringExt, path::Path,
+    process::Command,
+};
 use tauri::Url;
 use windows::{
     core::{Interface, HSTRING},
@@ -37,6 +40,7 @@ const BROWSER_CLIENTS: &str = "Software\\Clients\\StartMenuInternet";
 const PACKAGES: &str =
     r"Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
 const PACKAGED_CHOICE: &str = "msix:";
+const APP_PATHS: &str = r"Software\Microsoft\Windows\CurrentVersion\App Paths";
 
 pub fn browser_choices(url: &Url, _: &str) -> Vec<BrowserChoice> {
     let mut seen = HashSet::new();
@@ -236,7 +240,7 @@ fn spawn_browser(
         .filter(|name| !name.is_empty())
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Missing browser executable"))?;
 
-    let mut command = Command::new(program);
+    let mut command = Command::new(&program);
     let mut used_url = false;
     for argument in arguments {
         // This invocation contains just the URL, with no additional shell arguments.
@@ -248,7 +252,47 @@ fn spawn_browser(
         command.arg(url.as_str());
     }
 
-    request.submit(|| command.spawn())
+    request.submit(|| match command.spawn() {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let Some(executable) = registered_executable(&program) else {
+                return Err(error);
+            };
+            Command::new(executable).args(command.get_args()).spawn()
+        }
+        result => result,
+    })
+}
+
+fn registered_executable(program: &str) -> Option<OsString> {
+    let path = Path::new(program);
+    if path.file_name()? != path.as_os_str() {
+        return None;
+    }
+    let name = if path.extension().is_none() {
+        format!("{program}.exe")
+    } else {
+        program.to_owned()
+    };
+    let key = format!(r"{APP_PATHS}\{name}");
+    for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        for view in [0, KEY_WOW64_64KEY, KEY_WOW64_32KEY] {
+            let value = RegKey::predef(hive)
+                .open_subkey_with_flags(&key, KEY_READ | view)
+                .and_then(|app| app.get_value::<String, _>(""));
+            if let Ok(value) = value {
+                let value = value.trim().trim_matches('"');
+                if let Ok(expanded) = expand_environment(value) {
+                    let end = expanded.iter().position(|&unit| unit == 0)?;
+                    let executable = OsString::from_wide(&expanded[..end]);
+                    let path = Path::new(&executable);
+                    if path.is_absolute() && path.is_file() {
+                        return Some(executable);
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 pub fn open_packaged_browser(
@@ -337,7 +381,7 @@ fn insert_url(template: &str, url: &str, used_url: &mut bool) -> String {
     let mut remaining = template;
     while let Some((prefix, suffix)) = remaining.split_once('%') {
         result.push_str(prefix);
-        if let Some(rest) = suffix.strip_prefix(['1', 'l', 'L']) {
+        if let Some(rest) = suffix.strip_prefix(['0', '1', 'l', 'L']) {
             result.push_str(url);
             *used_url = true;
             remaining = rest;
@@ -397,6 +441,9 @@ mod tests {
             insert_url("--url=%L", url, &mut used),
             format!("--url={url}")
         );
+        assert!(used);
+        let mut used = false;
+        assert_eq!(insert_url("%0", url, &mut used), url);
         assert!(used);
         assert_eq!(insert_url("--other=20%", url, &mut false), "--other=20%");
     }
@@ -465,9 +512,16 @@ Start-Sleep -Milliseconds 400
         let (command, _) = key.create_subkey(r"shell\open\command").unwrap();
         let powershell = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap())
             .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+        let executable = format!("link-selector-test-{}.exe", std::process::id());
+        let app_path = TestClass {
+            root: RegKey::predef(HKEY_CURRENT_USER),
+            path: format!(r"{APP_PATHS}\{executable}"),
+        };
+        let (key, _) = app_path.root.create_subkey(&app_path.path).unwrap();
+        key.set_value("", &powershell.to_string_lossy().into_owned())
+            .unwrap();
         let command_line = format!(
-            r#""{}" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{}" "%1""#,
-            powershell.display(),
+            r#""{executable}" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{}" "%0""#,
             receiver.display()
         );
         command.set_value("", &command_line).unwrap();
