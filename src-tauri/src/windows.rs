@@ -521,11 +521,16 @@ mod tests {
     #[test]
     fn selected_prog_id_receives_the_original_url() {
         let scratch = tempfile::tempdir().unwrap();
+        let extra_search_path = scratch.path().join("link-selector-app-path-test");
+        fs::create_dir(&extra_search_path).unwrap();
         let receiver = scratch.path().join("receive-url.ps1");
         fs::write(
             &receiver,
             r#"param([string]$Url)
-if (($env:PATH -split ';')[0] -ne $PSScriptRoot) { exit 1 }
+$firstSearchPath = ($env:PATH -split ';', 2)[0]
+if ((Split-Path -Leaf $firstSearchPath) -ne 'link-selector-app-path-test') {
+    throw "The registered directory is missing from the start of PATH"
+}
 Start-Sleep -Milliseconds 400
 [System.IO.File]::WriteAllText((Join-Path $PSScriptRoot 'received.txt'), $Url)
 "#,
@@ -551,7 +556,7 @@ Start-Sleep -Milliseconds 400
             &r"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell",
         )
         .unwrap();
-        key.set_value("Path", &scratch.path().to_string_lossy().into_owned())
+        key.set_value("Path", &extra_search_path.to_string_lossy().into_owned())
             .unwrap();
         let command_line = format!(
             r#""{executable}" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{}" "%0""#,
