@@ -251,9 +251,7 @@ fn fit_picker(
         let mut pending = pending.lock().unwrap();
         if let Some(id) = id {
             pending.track_restored_size(window.label(), id);
-            if grow_if_presented && preferred.is_none() {
-                pending.defer_fit_growth(window.label(), id);
-            }
+            pending.defer_fit_growth(window.label(), id, grow_only, grow_if_presented);
         }
         if pending.fit_growth_is_deferred(window.label())
             || pending.fit_needs_position(window.label(), id, false)
@@ -284,7 +282,7 @@ fn fit_picker(
     let area = monitor.work_area();
     let max_height = area.size.height.saturating_sub(frame_height);
     let scale = window.scale_factor()?;
-    if grow_if_presented
+    if (grow_only || grow_if_presented)
         && pending
             .lock()
             .unwrap()

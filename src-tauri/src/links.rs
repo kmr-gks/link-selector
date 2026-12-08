@@ -179,8 +179,16 @@ impl PendingLinks {
         self.can_fit(window, Some(id), grow).then_some(grow)
     }
 
-    pub fn defer_fit_growth(&mut self, window: &str, id: u64) {
-        if let Some(link) = self.by_window.get_mut(window).filter(|link| link.id == id) {
+    pub fn defer_fit_growth(
+        &mut self,
+        window: &str,
+        id: u64,
+        grow_only: bool,
+        grow_if_presented: bool,
+    ) {
+        if let Some(link) = self.by_window.get_mut(window).filter(|link| {
+            link.id == id && link.preferred_size.is_none() && (grow_only || grow_if_presented)
+        }) {
             link.fit_growth_waiting_for_restore = true;
             link.resize = ResizeTracking::AwaitingNormalSize;
         }
@@ -1090,9 +1098,9 @@ mod tests {
         let mut links = PendingLinks::default();
         let url = url("https://example.com/");
         links.add([url.clone(), url], None);
-        links.defer_fit_growth(MAIN_WINDOW, 2);
+        links.defer_fit_growth(MAIN_WINDOW, 2, false, true);
         assert!(!links.fit_growth_is_deferred(MAIN_WINDOW));
-        links.defer_fit_growth(MAIN_WINDOW, 1);
+        links.defer_fit_growth(MAIN_WINDOW, 1, false, true);
         assert!(links.fit_growth_is_deferred(MAIN_WINDOW));
         assert!(!links.take_deferred_fit_growth("picker-2", None));
         assert!(links.take_deferred_fit_growth(MAIN_WINDOW, None));
@@ -1109,25 +1117,27 @@ mod tests {
             height: 500.0,
             ..previous
         };
-        for measured_size in [Some(restored), None] {
-            let mut links = PendingLinks::default();
-            links.add([url("https://example.com/")], None);
-            links.set_presented(MAIN_WINDOW, 1, previous);
-            links.track_restored_size(MAIN_WINDOW, 1);
-            links.defer_fit_growth(MAIN_WINDOW, 1);
+        for (grow_only, grow_if_presented) in [(false, true), (true, false)] {
+            for measured_size in [Some(restored), None] {
+                let mut links = PendingLinks::default();
+                links.add([url("https://example.com/")], None);
+                links.set_presented(MAIN_WINDOW, 1, previous);
+                links.track_restored_size(MAIN_WINDOW, 1);
+                links.defer_fit_growth(MAIN_WINDOW, 1, grow_only, grow_if_presented);
 
-            assert!(links.take_deferred_fit_growth(MAIN_WINDOW, measured_size));
-            assert!(!links.record_resize(MAIN_WINDOW, restored));
-            assert_eq!(links.get(MAIN_WINDOW).unwrap().preferred_size, None);
-            assert_eq!(
-                links.fit_growth_mode(MAIN_WINDOW, 1, false, true),
-                Some(true)
-            );
-            assert!(links.record_resize(MAIN_WINDOW, previous));
-            assert_eq!(
-                links.get(MAIN_WINDOW).unwrap().preferred_size,
-                Some(previous)
-            );
+                assert!(links.take_deferred_fit_growth(MAIN_WINDOW, measured_size));
+                assert!(!links.record_resize(MAIN_WINDOW, restored));
+                assert_eq!(links.get(MAIN_WINDOW).unwrap().preferred_size, None);
+                assert_eq!(
+                    links.fit_growth_mode(MAIN_WINDOW, 1, false, true),
+                    Some(true)
+                );
+                assert!(links.record_resize(MAIN_WINDOW, previous));
+                assert_eq!(
+                    links.get(MAIN_WINDOW).unwrap().preferred_size,
+                    Some(previous)
+                );
+            }
         }
     }
 
