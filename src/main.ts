@@ -20,6 +20,7 @@ interface ListScrollCorrection {
   originalScroll: number;
   correctedScroll: number;
   originalHeight: number;
+  expanded: boolean;
 }
 
 const isWindows = navigator.userAgent.includes("Windows");
@@ -31,8 +32,10 @@ let requestNumber = 0;
 let refreshTimeout: number | undefined;
 let refreshInFlight: Promise<void> | undefined;
 let pendingListGrowthId: number | undefined;
+let pendingStatusGrowth: object | undefined;
 let listScrollCorrection: ListScrollCorrection | undefined;
 let growthScrollObserver: ResizeObserver | undefined;
+let checkListScrollCorrection: (() => void) | undefined;
 let launchingLinkId: number | undefined;
 let statusMessage = "";
 let closingLinkId: number | undefined;
@@ -123,7 +126,10 @@ async function fetchPicker(retryDelay?: number) {
       return;
     }
     if (view?.id !== closingLinkId) closingLinkId = undefined;
-    if (view?.id !== current?.id) statusMessage = "";
+    if (view?.id !== current?.id) {
+      statusMessage = "";
+      pendingStatusGrowth = undefined;
+    }
     current = view;
     if (pendingListGrowthId !== view?.id) pendingListGrowthId = undefined;
     if (view && previous && view.id === previous.id && view.url === previous.url) {
@@ -144,6 +150,7 @@ async function fetchPicker(retryDelay?: number) {
     }
     current = null;
     statusMessage = "";
+    pendingStatusGrowth = undefined;
     showLoadError("選択画面を読み込めませんでした。", refresh);
   } finally {
     if (deferredDuringRefresh === notifications) deferredDuringRefresh = undefined;
@@ -217,7 +224,10 @@ function updatePickerMessage(selector: string, message: string) {
   const element = app.querySelector(selector);
   if (!element || element.textContent === message) return;
   element.textContent = message;
-  pickerEffects?.grow.run();
+  if (current && pickerEffects) {
+    pendingStatusGrowth = {};
+    pickerEffects.grow.run();
+  }
 }
 
 function waitingMessage(waiting: number) {
@@ -274,19 +284,23 @@ function retryable(action: () => Promise<unknown>, isCurrent: () => boolean) {
   };
 }
 
-function fitPicker(list?: HTMLUListElement, growOnly?: true, id = current?.id, growIfPresented = false) {
-  if (id !== current?.id) return Promise.resolve();
+async function fitPicker(list?: HTMLUListElement, growOnly?: true, id = current?.id, growIfPresented = false) {
+  if (id !== current?.id) return;
   // A scrollable list's hidden rows do not contribute to the main element's height.
   const contentHeight = list
     ? app.scrollHeight + list.scrollHeight - list.clientHeight
     : current ? app.scrollHeight : null;
-  return invoke<boolean>("fit_picker", {
+  const expanded = await invoke<boolean>("fit_picker", {
     contentHeight,
     viewportHeight: window.innerHeight,
     id,
     ...(growOnly && { growOnly }),
     ...(growIfPresented && { growIfPresented }),
   });
+  if (expanded && current?.id === id && listScrollCorrection) {
+    listScrollCorrection.expanded = true;
+    checkListScrollCorrection?.();
+  }
 }
 
 function browserListViewport(list: HTMLElement) {
@@ -298,6 +312,7 @@ function clearListScrollCorrection() {
   growthScrollObserver?.disconnect();
   growthScrollObserver = undefined;
   listScrollCorrection = undefined;
+  checkListScrollCorrection = undefined;
 }
 
 function clampListScroll(list: HTMLElement, scroll: number) {
@@ -322,7 +337,7 @@ function observeListScrollCorrection(
     if (listScrollCorrection !== correction) return;
     if (document.activeElement !== choice || !listStillAtCorrectedScroll(list, correction)) {
       cancelCorrection();
-    } else if (list.clientHeight > correction.originalHeight) {
+    } else if (correction.expanded && list.clientHeight > correction.originalHeight) {
       const { top, bottom } = browserListViewport(list);
       const bounds = choice.getBoundingClientRect();
       const originalScroll = clampListScroll(list, correction.originalScroll);
@@ -334,13 +349,16 @@ function observeListScrollCorrection(
     }
   }
 
-  choice.addEventListener("blur", cancelCorrection, { once: true });
+  choice.addEventListener("blur", (event) => {
+    // Losing window activation can emit blur without changing the focused control.
+    if (event.relatedTarget) cancelCorrection();
+  });
   list.addEventListener("wheel", cancelCorrection, { once: true, passive: true });
   list.addEventListener("touchmove", cancelCorrection, { once: true, passive: true });
   list.addEventListener("scroll", () => {
     if (!listStillAtCorrectedScroll(list, correction)) cancelCorrection();
   }, { passive: true });
-  // Actual layout may change through any fitting request, before its IPC reply.
+  checkListScrollCorrection = restore;
   restore();
   if (listScrollCorrection === correction && typeof ResizeObserver !== "undefined") {
     growthScrollObserver = new ResizeObserver(restore);
@@ -453,6 +471,7 @@ function render(preserveInteraction = false) {
       originalScroll: previousCorrection?.originalScroll ?? restoredScroll,
       correctedScroll,
       originalHeight: previousCorrection?.originalHeight ?? list.clientHeight,
+      expanded: previousCorrection?.expanded ?? false,
     });
   }
   if (isMainWindow) acknowledgePicker(id);
@@ -464,11 +483,16 @@ function render(preserveInteraction = false) {
       if (!isCurrent()) return;
       if (growIfPresented) pendingListGrowthId = undefined;
     }, isCurrent),
-    grow: retryable(() => fitPicker(browserList, true, id), isCurrent),
+    grow: retryable(async () => {
+      const request = pendingStatusGrowth;
+      await fitPicker(browserList, true, id);
+      if (isCurrent() && pendingStatusGrowth === request) pendingStatusGrowth = undefined;
+    }, isCurrent),
     icons: !isWindows && icons.size ? retryable(() => loadIcons(id, icons), isCurrent) : undefined,
   };
   pickerEffects = effects;
   effects.fit.run();
+  if (pendingStatusGrowth) effects.grow.run();
   if (effects.icons) {
     // Allow a paint with the browser names and buttons before decoding icons.
     requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -588,12 +612,9 @@ async function initializePicker(delay = 250) {
   listenersReady = true;
   if (isMainWindow) {
     await refresh();
-  } else if (app.querySelector(".close-load-error")) {
-    await refreshInFlight;
-    if (app.querySelector(".close-load-error")) await (refreshInFlight ?? refresh());
   } else {
-    // A visible additional picker may have missed a reopen while registering.
-    retryPickerEffects();
+    await refreshInFlight;
+    await (refreshInFlight ?? refresh());
   }
 }
 

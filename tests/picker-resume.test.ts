@@ -51,7 +51,7 @@ it("retries failed effects in the additional picker on reopen and restore", asyn
   list.scrollTop = 23;
 
   reopen();
-  await vi.waitFor(() => expect(stateRequests).toBe(2));
+  await vi.waitFor(() => expect(stateRequests).toBe(3));
   failFit(new Error("Temporary position failure"));
   await vi.waitFor(() => {
     expect(fits).toBe(2);

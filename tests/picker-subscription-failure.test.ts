@@ -29,8 +29,10 @@ it("renders a new additional picker even when notifications are unavailable", as
   expect(browser).not.toBeNull();
   expect(document.querySelector(".close-load-error")).toBeNull();
   await vi.waitFor(() => expect(listenPickerEvent).toHaveBeenCalledTimes(3));
-  changed();
   await vi.waitFor(() => expect(vi.mocked(invoke).mock.calls.filter(([command]) =>
     command === "picker_state")).toHaveLength(2));
+  changed();
+  await vi.waitFor(() => expect(vi.mocked(invoke).mock.calls.filter(([command]) =>
+    command === "picker_state")).toHaveLength(3));
   expect(document.querySelector("button.browser")).toBe(browser);
 });

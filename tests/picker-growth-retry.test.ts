@@ -49,6 +49,6 @@ it("retries growth using the latest list when the earlier automatic expansion fa
   await vi.waitFor(() => expect(document.querySelector(".browser-name")?.textContent).toBe("0"));
 
   notify();
-  await vi.waitFor(() => expect(reads).toBe(4));
+  await vi.waitFor(() => expect(reads).toBe(5));
   expect(expanded).toBe(true);
 });

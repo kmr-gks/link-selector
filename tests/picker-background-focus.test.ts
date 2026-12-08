@@ -22,8 +22,8 @@ it("keeps focus on the same browser and scroll when the background refresh adds 
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "picker_state") {
       stateReads++;
-      if (stateReads === 2 || stateReads === 3) throw new Error("temporary state failure");
-      return (stateReads === 1 ? initial : latest) as never;
+      if (stateReads === 3 || stateReads === 4) throw new Error("temporary state failure");
+      return (stateReads <= 2 ? initial : latest) as never;
     }
     if (command === "picker_icons") return { a: "data:image/png;base64,AA==", b: "data:image/png;base64,AA==" } as never;
     return undefined as never;
@@ -35,7 +35,7 @@ it("keeps focus on the same browser and scroll when the background refresh adds 
   document.querySelector<HTMLUListElement>("ul")!.scrollTop = 30;
 
   sendChange();
-  await vi.waitFor(() => expect(stateReads).toBe(3));
+  await vi.waitFor(() => expect(stateReads).toBe(4));
   expect(document.activeElement?.textContent).toContain("Existing browser");
   await vi.waitFor(() => expect(document.querySelectorAll("button.browser")).toHaveLength(2));
   const currentBrowser = document.querySelector<HTMLButtonElement>("button.browser");

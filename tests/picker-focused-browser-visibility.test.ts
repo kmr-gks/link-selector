@@ -23,8 +23,10 @@ it.each([
   { shift: 70, before: 120, after: 150, expanded: true, clamped: true, finalScroll: 120 },
   { shift: 70, before: 120, after: 150, expanded: true, clamped: true, wheel: true, finalScroll: 130 },
   { shift: 70, before: 120, after: 150, expanded: true, redraw: true, finalScroll: 120 },
+  { shift: 70, before: 120, after: 150, expanded: true, windowBlur: true, finalScroll: 120 },
+  { shift: 70, before: 120, after: 150, expanded: false, finalScroll: 150 },
 ])("preserves list visibility with scroll $before and row movement $shift", async ({
-  shift, before, after, expanded, manualScroll, finalScroll, clamped, wheel, redraw,
+  shift, before, after, expanded, manualScroll, finalScroll, clamped, wheel, redraw, windowBlur,
 }) => {
   document.body.innerHTML = '<main id="app"></main>';
   const choice = { id: "kept", name: "Chosen browser" };
@@ -77,7 +79,7 @@ it.each([
   expect(document.activeElement).toBe(focusedBrowser());
   expect(document.querySelector(".browsers")!.scrollTop).toBe(after);
   expect(document.querySelector(".link-url")!.scrollTop).toBe(51);
-  if (expanded) {
+  if (finalScroll !== undefined) {
     await vi.waitFor(() => expect(resize).toBeDefined());
     if (redraw) {
       const previousButton = focusedBrowser();
@@ -86,6 +88,10 @@ it.each([
       await vi.waitFor(() => expect(focusedBrowser()).not.toBe(previousButton));
       expect(document.activeElement).toBe(focusedBrowser());
       expect(document.querySelector(".browsers")!.scrollTop).toBe(after);
+    }
+    if (windowBlur) {
+      focusedBrowser().dispatchEvent(new FocusEvent("blur", { relatedTarget: null }));
+      expect(document.activeElement).toBe(focusedBrowser());
     }
     if (wheel) document.querySelector(".browsers")!.dispatchEvent(new WheelEvent("wheel", { deltaY: -20 }));
     if (manualScroll !== undefined) document.querySelector(".browsers")!.scrollTop = manualScroll;
@@ -98,5 +104,11 @@ it.each([
     resize();
     expect(document.querySelector(".browsers")!.scrollTop).toBe(finalScroll);
     expect(document.activeElement).toBe(focusedBrowser());
+    if (!expanded) {
+      height = 100;
+      resize();
+      expect(document.querySelector(".browsers")!.scrollTop).toBe(after);
+      expect(focusedBrowser().getBoundingClientRect().top).toBeLessThan(110);
+    }
   }
 });

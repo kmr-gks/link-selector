@@ -20,7 +20,7 @@ it("keeps the usable picker if the background refresh and a cancel concurrently 
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "picker_state") {
       stateReads++;
-      if (stateReads >= 2 && stateReads <= 5) throw new Error("temporary state failure");
+      if (stateReads >= 3 && stateReads <= 6) throw new Error("temporary state failure");
       return initial as never;
     }
     if (command === "cancel_link") {
@@ -33,10 +33,10 @@ it("keeps the usable picker if the background refresh and a cancel concurrently 
   await import("../src/main");
   await vi.waitFor(() => expect(document.querySelector(".browser-name")?.textContent).toBe("Browser"));
   sendChange();
-  await vi.waitFor(() => expect(stateReads).toBe(3));
+  await vi.waitFor(() => expect(stateReads).toBe(4));
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
   expect(cancels).toBe(1);
-  await vi.waitFor(() => expect(stateReads).toBe(5));
+  await vi.waitFor(() => expect(stateReads).toBe(6));
   rejectCancel(new Error("temporary cancel transport failure"));
   await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>("button.browser")?.disabled).toBe(false));
   expect(document.querySelector(".status")?.textContent).toContain("temporary cancel transport failure");

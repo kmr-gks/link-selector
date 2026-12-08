@@ -19,8 +19,8 @@ it("refreshes stale browser choices when communication recovers", async () => {
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "picker_state") {
       stateReads++;
-      if (stateReads === 2 || stateReads === 3) throw new Error("temporary state failure");
-      return (stateReads === 1 ? initial : latest) as never;
+      if (stateReads === 3 || stateReads === 4) throw new Error("temporary state failure");
+      return (stateReads <= 2 ? initial : latest) as never;
     }
     if (command === "open_browser") throw "ブラウザが見つかりませんでした。別のブラウザを選んでください。";
     if (command === "picker_icons") return { old: "data:image/png;base64,AA==" } as never;
@@ -29,7 +29,7 @@ it("refreshes stale browser choices when communication recovers", async () => {
   await import("../src/main");
   await vi.waitFor(() => expect(document.querySelector(".browser-name")?.textContent).toBe("Old browser"));
   sendChange();
-  await vi.waitFor(() => expect(stateReads).toBe(3));
+  await vi.waitFor(() => expect(stateReads).toBe(4));
   document.querySelector<HTMLButtonElement>("button.browser")?.click();
   await vi.waitFor(() => expect(document.querySelector(".status")?.textContent).toContain("別のブラウザ"));
   await vi.waitFor(() => expect(document.querySelector(".browser-name")?.textContent).toBe("New browser"), { timeout: 650 });
