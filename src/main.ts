@@ -20,7 +20,7 @@ interface ListScrollCorrection {
   originalScroll: number;
   correctedScroll: number;
   originalHeight: number;
-  expandedViewportHeight?: number;
+  pendingViewportHeights: Set<number>;
 }
 
 interface FitOutcome {
@@ -303,7 +303,7 @@ async function fitPicker(list?: HTMLUListElement, growOnly?: true, id = current?
     ...(growIfPresented && { growIfPresented }),
   }) ?? {};
   if (expandedViewportHeight != null && current?.id === id && listScrollCorrection) {
-    listScrollCorrection.expandedViewportHeight = expandedViewportHeight;
+    listScrollCorrection.pendingViewportHeights.add(expandedViewportHeight);
     checkListScrollCorrection?.();
   }
   if (retryPosition) throw new Error("Picker positioning needs to be retried");
@@ -346,11 +346,17 @@ function observeListScrollCorrection(
       cancelCorrection();
       return;
     }
-    const height = correction.expandedViewportHeight;
-    if (height == null || window.innerHeight < height - 1) return;
-    // Evaluate this automatic resize once. A later manual resize cannot use it.
-    correction.expandedViewportHeight = undefined;
-    if (window.innerHeight <= height + 1 && list.clientHeight > correction.originalHeight) {
+    const viewportHeight = window.innerHeight;
+    let matchedResize = false;
+    // Replies can arrive out of order. Consume each reached height once and
+    // keep larger resizes pending while intermediate heights are laid out.
+    for (const height of correction.pendingViewportHeights) {
+      if (height <= viewportHeight + 1) {
+        correction.pendingViewportHeights.delete(height);
+        if (height >= viewportHeight - 1) matchedResize = true;
+      }
+    }
+    if (matchedResize && list.clientHeight > correction.originalHeight) {
       const { top, bottom } = browserListViewport(list);
       const bounds = choice.getBoundingClientRect();
       const originalScroll = clampListScroll(list, correction.originalScroll);
@@ -485,7 +491,7 @@ function render(preserveInteraction = false) {
       originalScroll: previousCorrection?.originalScroll ?? restoredScroll,
       correctedScroll,
       originalHeight: previousCorrection?.originalHeight ?? list.clientHeight,
-      expandedViewportHeight: previousCorrection?.expandedViewportHeight,
+      pendingViewportHeights: previousCorrection?.pendingViewportHeights ?? new Set(),
     });
   }
   if (isMainWindow) acknowledgePicker(id);
