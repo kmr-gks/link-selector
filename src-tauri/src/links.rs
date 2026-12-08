@@ -75,8 +75,26 @@ pub struct Link {
 enum ResizeTracking {
     NotShown,
     Loading(Dimensions),
-    AwaitingNormalSize,
+    AwaitingNormalSize { was_presented: bool },
     Presented(Dimensions),
+}
+
+impl ResizeTracking {
+    fn was_presented(self) -> bool {
+        matches!(
+            self,
+            Self::Presented(_)
+                | Self::AwaitingNormalSize {
+                    was_presented: true
+                }
+        )
+    }
+
+    fn await_normal_size(&mut self) {
+        *self = Self::AwaitingNormalSize {
+            was_presented: self.was_presented(),
+        };
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -179,7 +197,7 @@ impl PendingLinks {
             || (grow_if_presented
                 && !link.initial_fit_waiting_for_restore
                 && link.preferred_size.is_none()
-                && matches!(link.resize, ResizeTracking::Presented(_)));
+                && link.resize.was_presented());
         self.can_fit(window, Some(id), grow).then_some(grow)
     }
 
@@ -194,7 +212,7 @@ impl PendingLinks {
             link.id == id && link.preferred_size.is_none() && (grow_only || grow_if_presented)
         }) {
             link.fit_growth_waiting_for_restore = true;
-            link.resize = ResizeTracking::AwaitingNormalSize;
+            link.resize.await_normal_size();
         }
     }
 
@@ -205,9 +223,7 @@ impl PendingLinks {
 
     pub fn defer_initial_fit(&mut self, window: &str, id: u64) -> bool {
         let Some(link) = self.by_window.get_mut(window).filter(|link| {
-            link.id == id
-                && link.fit_position_pending.is_none()
-                && !matches!(link.resize, ResizeTracking::Presented(_))
+            link.id == id && link.fit_position_pending.is_none() && !link.resize.was_presented()
         }) else {
             return false;
         };
@@ -248,7 +264,7 @@ impl PendingLinks {
         if !std::mem::take(&mut link.fit_growth_waiting_for_restore) {
             return false;
         }
-        if matches!(link.resize, ResizeTracking::AwaitingNormalSize) {
+        if matches!(link.resize, ResizeTracking::AwaitingNormalSize { .. }) {
             if let Some(size) = restored_size.filter(|size| size.is_valid()) {
                 link.resize = ResizeTracking::Presented(size);
             }
@@ -275,7 +291,7 @@ impl PendingLinks {
                         *last = size;
                     } else {
                         // The next normal resize is the restored frame, not a user resize.
-                        link.resize = ResizeTracking::AwaitingNormalSize;
+                        link.resize.await_normal_size();
                     }
                 }
                 _ => {}
@@ -306,11 +322,11 @@ impl PendingLinks {
         };
         if !is_normal {
             link.fit_position_waiting_for_restore = true;
-            link.resize = ResizeTracking::AwaitingNormalSize;
+            link.resize.await_normal_size();
             return false;
         }
         let restored = std::mem::take(&mut link.fit_position_waiting_for_restore);
-        if restored && matches!(link.resize, ResizeTracking::AwaitingNormalSize) {
+        if restored && matches!(link.resize, ResizeTracking::AwaitingNormalSize { .. }) {
             // A restore that only moves the window may never send Resized.
             if let Some(size) = normal_size.filter(|size| size.is_valid()) {
                 link.resize = ResizeTracking::Presented(size);
@@ -369,7 +385,7 @@ impl PendingLinks {
                 && (link.fit_position_pending.is_some()
                     || !matches!(link.resize, ResizeTracking::Presented(_)))
         }) {
-            link.resize = ResizeTracking::AwaitingNormalSize;
+            link.resize.await_normal_size();
             link.fit_position_waiting_for_restore = link.fit_position_pending.is_some();
         }
     }
@@ -380,7 +396,7 @@ impl PendingLinks {
         };
         match link.resize {
             ResizeTracking::NotShown => false,
-            ResizeTracking::AwaitingNormalSize => {
+            ResizeTracking::AwaitingNormalSize { .. } => {
                 link.resize = ResizeTracking::Presented(size);
                 false
             }
@@ -1164,6 +1180,37 @@ mod tests {
         links.set_presented(MAIN_WINDOW, 2, fitted);
         assert!(!links.initial_fit_is_deferred(MAIN_WINDOW));
         assert!(!links.record_resize(MAIN_WINDOW, fitted));
+    }
+
+    #[test]
+    fn overlapping_status_and_list_growth_remain_grow_only_after_restoration() {
+        let mut links = PendingLinks::default();
+        links.add([url("https://example.com/")], None);
+        let size = Dimensions {
+            width: 460.0,
+            height: 640.0,
+        };
+        links.set_presented(MAIN_WINDOW, 1, size);
+
+        // A status update defers growth while maximized, then the candidate list grows.
+        links.track_restored_size(MAIN_WINDOW, 1);
+        links.defer_fit_growth(MAIN_WINDOW, 1, true, false);
+        assert_eq!(
+            links.fit_growth_mode(MAIN_WINDOW, 1, false, true),
+            Some(true)
+        );
+        links.track_restored_size(MAIN_WINDOW, 1);
+        assert!(!links.defer_initial_fit(MAIN_WINDOW, 1));
+        links.defer_fit_growth(MAIN_WINDOW, 1, true, true);
+
+        assert!(links.take_deferred_fit_growth(MAIN_WINDOW, Some(size)));
+        assert!(!links.resume_initial_fit(MAIN_WINDOW, Some(size)));
+        assert!(!links.record_resize(MAIN_WINDOW, size));
+        assert_eq!(
+            links.fit_growth_mode(MAIN_WINDOW, 1, false, true),
+            Some(true)
+        );
+        assert_eq!(links.get(MAIN_WINDOW).unwrap().preferred_size, None);
     }
 
     #[test]
