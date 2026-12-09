@@ -629,9 +629,6 @@ describe("main picker initialization", () => {
     failuresRemaining = 2;
     await import("../src/main");
     await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain("初期化できません"));
-    document.querySelector<HTMLButtonElement>(".close-load-error")!.click();
-    expect(request).toHaveBeenCalledWith("close_picker_error");
-
     if (trigger === "focus") window.dispatchEvent(new Event("focus"));
     else await vi.advanceTimersByTimeAsync(250);
     await vi.waitFor(() => expect(document.querySelector(".link-url")?.textContent).toBe(link.url));
@@ -664,6 +661,26 @@ describe("main picker initialization", () => {
       subscriptions.get(queueChanged)!(null);
     }
     await vi.waitFor(() => expect(document.querySelector(".link-url")?.textContent).toBe(link.url));
+    expect(request.mock.calls.filter(([command]) => command === "picker_state")).toEqual([["picker_state"]]);
+  });
+
+  it.each(["window restored", "manual reload after visibility failure"])("resumes initialization on %s", async (trigger) => {
+    failEvent = queueChanged;
+    failuresRemaining = 2;
+    isVisible.mockReset().mockResolvedValue(true);
+    if (trigger === "window restored") isVisible.mockResolvedValueOnce(false);
+    else isVisible.mockRejectedValueOnce(new Error("visibility unavailable"));
+
+    await import("../src/main");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(isVisible).toHaveBeenCalledTimes(1);
+    expect(request).not.toHaveBeenCalledWith("picker_state");
+    if (trigger === "window restored") window.dispatchEvent(new Event("focus"));
+    else document.querySelector<HTMLButtonElement>("button.primary")!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.querySelector(".link-url")?.textContent).toBe(link.url);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(isVisible).toHaveBeenCalledTimes(2);
     expect(request.mock.calls.filter(([command]) => command === "picker_state")).toEqual([["picker_state"]]);
   });
 

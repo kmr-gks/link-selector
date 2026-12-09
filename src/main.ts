@@ -52,6 +52,7 @@ let deferredDuringRefresh: Map<number, number> | undefined;
 let listenersReady = false;
 let initializing = false;
 let initializationTimeout: number | undefined;
+let waitingForPickerVisibility = false;
 let pickerEffects: {
   fit: ReturnType<typeof retryable>;
   grow: ReturnType<typeof retryable>;
@@ -633,6 +634,7 @@ const subscribeToPickerChanges = subscribeOnce<number | null | "hidden">("picker
     return;
   }
   refreshPaused = false;
+  waitingForPickerVisibility = false;
   if (current && current.id === finishedId) {
     closingLinkId = finishedId;
     updatePickerActions(finishedId);
@@ -672,7 +674,8 @@ function recoverDeferredSubscription(delay = 250) {
 }
 
 async function refreshVisiblePicker(request: number, delay = 250) {
-  if (request !== requestNumber) return;
+  if (refreshPaused || request !== requestNumber) return;
+  waitingForPickerVisibility = true;
   let visible: boolean;
   try {
     visible = await pickerWindow.isVisible();
@@ -682,7 +685,14 @@ async function refreshVisiblePicker(request: number, delay = 250) {
     }
     return;
   }
-  if (visible && request === requestNumber) await refresh();
+  if (visible && request === requestNumber) {
+    waitingForPickerVisibility = false;
+    await refresh();
+  }
+}
+
+function retryPickerInitialization() {
+  return listenersReady ? refreshVisiblePicker(++requestNumber) : initializePicker();
 }
 
 async function initializePicker(delay = 250) {
@@ -693,7 +703,7 @@ async function initializePicker(delay = 250) {
     await subscribeToPickerChanges();
   } catch {
     if (isMainWindow && !app.querySelector(".close-load-error")) {
-      showLoadError("選択画面を初期化できませんでした。", initializePicker);
+      showLoadError("選択画面を初期化できませんでした。", retryPickerInitialization);
     }
     initializationTimeout = window.setTimeout(() => {
       void initializePicker(Math.min(delay * 2, 4000));
@@ -728,5 +738,6 @@ if (isMainWindow) {
 
 window.addEventListener("focus", () => {
   if (!listenersReady) void initializePicker();
+  else if (waitingForPickerVisibility && !refreshPaused) void retryPickerInitialization();
 });
 void initializePicker();
