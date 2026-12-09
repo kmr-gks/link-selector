@@ -197,9 +197,6 @@ function updatePickerActions(id: number) {
 async function processLink(command: "open_browser" | "cancel_link", browser?: Browser) {
   if (!current || isDismissing(current.id) || (current.id === launchingLinkId && command === "open_browser")) return;
   const { id } = current;
-  const focused = document.activeElement;
-  const focusedBrowserId = command === "open_browser" && focused instanceof HTMLButtonElement
-    ? focused.dataset.browserId : undefined;
   let failed = false;
   if (command === "open_browser") {
     launchingLinkId = id;
@@ -208,6 +205,7 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
     cancelingLinkId = id;
   }
   updatePickerActions(id);
+  const launchScrollTop = app.querySelector(".browsers")?.scrollTop;
   try {
     await invoke(command, { id, browserId: browser?.id });
     if (current?.id === id) closingLinkId = id;
@@ -218,11 +216,13 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
     if (command === "open_browser" && launchingLinkId === id) launchingLinkId = undefined;
     if (command === "cancel_link" && cancelingLinkId === id) cancelingLinkId = undefined;
     if (current?.id === id) {
+      const list = app.querySelector(".browsers");
+      const keptScroll = list?.scrollTop === launchScrollTop;
       updatePickerActions(id);
       updatePickerMessage(".status", statusText());
-      if (failed && focusedBrowserId && document.activeElement === document.body) {
-        const choices = app.querySelectorAll<HTMLButtonElement>(".browser:enabled");
-        Array.from(choices).find((choice) => choice.dataset.browserId === focusedBrowserId)?.focus();
+      if (failed && command === "open_browser" && browser && keptScroll && document.activeElement === document.body) {
+        const choices = list?.querySelectorAll<HTMLButtonElement>(".browser:enabled") ?? [];
+        Array.from(choices).find((choice) => choice.dataset.browserId === browser.id)?.focus();
       }
     }
   }

@@ -7,43 +7,59 @@ vi.mock("../src/picker-events", () => ({ listenPickerEvent: vi.fn().mockResolved
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: "main" }) }));
 
 afterEach(() => {
+  vi.clearAllMocks();
   vi.resetModules();
 });
 
-it.each([false, true])("restores the failed launch focus unless focus moved to another control (%s)", async (movedFocus) => {
+it.each(["same choice", "other control", "number shortcut", "manual scroll"])("handles a failed launch after %s", async (scenario) => {
   document.body.innerHTML = '<main id="app"></main>';
   let failLaunch!: (error: Error) => void;
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "picker_state") return {
       id: 1, url: "https://example.com/", waiting: 0,
-      browsers: [{ id: "browser", name: "Browser" }],
+      browsers: [{ id: "browser", name: "Browser" }, { id: "second", name: "Second browser" }],
     } as never;
     if (command === "open_browser") return new Promise((_, reject) => { failLaunch = reject; });
     return {} as never;
   });
 
+  const listeners = vi.spyOn(window, "addEventListener");
   await import("../src/main");
+  const keydown = listeners.mock.calls.find(([event]) => event === "keydown")?.[1] as EventListener;
+  listeners.mockRestore();
   const choice = () => document.querySelector<HTMLButtonElement>(".browser")!;
+  const second = () => document.querySelector<HTMLButtonElement>('[data-browser-id="second"]')!;
   await vi.waitFor(() => expect(choice()).not.toBeNull());
   const copy = document.querySelector<HTMLButtonElement>(".copy-link")!;
+  const list = document.querySelector<HTMLUListElement>(".browsers")!;
   choice().focus();
-  choice().click();
+  if (scenario === "number shortcut") keydown(new KeyboardEvent("keydown", { key: "2" }));
+  else choice().click();
   await vi.waitFor(() => expect(choice().disabled).toBe(true));
   // A WebView blurs a focused button when it is disabled.
-  if (movedFocus) copy.focus();
+  if (scenario === "other control") copy.focus();
   else {
     document.body.tabIndex = -1;
     document.body.focus();
     document.body.removeAttribute("tabindex");
   }
-  expect(document.activeElement).toBe(movedFocus ? copy : document.body);
+  if (scenario === "manual scroll") list.scrollTop = 350;
   failLaunch(new Error("temporary browser launch failure"));
 
   await vi.waitFor(() => expect(choice().disabled).toBe(false));
-  expect(document.activeElement).toBe(movedFocus ? copy : choice());
-  if (!movedFocus) {
-    choice().click();
-    expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "open_browser")).toHaveLength(2);
+  if (scenario === "other control") expect(document.activeElement).toBe(copy);
+  else if (scenario === "manual scroll") {
+    expect(document.activeElement).toBe(document.body);
+    expect(list.scrollTop).toBe(350);
+  } else {
+    const expected = scenario === "number shortcut" ? second() : choice();
+    expect(document.activeElement).toBe(expected);
+    expected.click();
+    const launches = vi.mocked(invoke).mock.calls.filter(([command]) => command === "open_browser");
+    expect(launches).toEqual([
+      ["open_browser", { id: 1, browserId: expected.dataset.browserId }],
+      ["open_browser", { id: 1, browserId: expected.dataset.browserId }],
+    ]);
     failLaunch(new Error("second launch failure"));
     await vi.waitFor(() => expect(choice().disabled).toBe(false));
   }
