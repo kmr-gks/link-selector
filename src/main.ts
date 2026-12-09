@@ -145,18 +145,19 @@ async function fetchPicker(retryDelay?: number) {
     }
   } catch {
     if (request !== requestNumber) return;
+    const delay = retryDelay ?? 250;
+    refreshTimeout = window.setTimeout(() => {
+      if (request === requestNumber) void refresh(Math.min(delay * 2, 4000));
+    }, delay);
     if (current && current.id !== closingLinkId) {
       if (retryDelay === undefined && current.id !== cancelingLinkId) retryPickerEffects();
-      const delay = retryDelay ?? 250;
-      refreshTimeout = window.setTimeout(() => {
-        if (request === requestNumber) void refresh(Math.min(delay * 2, 4000));
-      }, delay);
       return;
     }
     current = null;
     statusMessage = "";
     pendingStatusGrowth = undefined;
-    showLoadError("選択画面を読み込めませんでした。", refresh);
+    const message = "選択画面を読み込めませんでした。";
+    if (app.querySelector('[role="alert"]')?.textContent !== message) showLoadError(message, refresh);
   } finally {
     if (deferredDuringRefresh === notifications) deferredDuringRefresh = undefined;
   }
@@ -182,6 +183,10 @@ function updatePickerActions(id: number) {
 async function processLink(command: "open_browser" | "cancel_link", browser?: Browser) {
   if (!current || isDismissing(current.id) || (current.id === launchingLinkId && command === "open_browser")) return;
   const { id } = current;
+  const focused = document.activeElement;
+  const focusedBrowserId = command === "open_browser" && focused instanceof HTMLButtonElement
+    ? focused.dataset.browserId : undefined;
+  let failed = false;
   if (command === "open_browser") {
     launchingLinkId = id;
     setStatus("");
@@ -193,6 +198,7 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
     await invoke(command, { id, browserId: browser?.id });
     if (current?.id === id) closingLinkId = id;
   } catch (error) {
+    failed = true;
     if (current?.id === id) statusMessage = String(error);
   } finally {
     if (command === "open_browser" && launchingLinkId === id) launchingLinkId = undefined;
@@ -200,6 +206,10 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
     if (current?.id === id) {
       updatePickerActions(id);
       updatePickerMessage(".status", statusText());
+      if (failed && focusedBrowserId && document.activeElement === document.body) {
+        const choices = app.querySelectorAll<HTMLButtonElement>(".browser:enabled");
+        Array.from(choices).find((choice) => choice.dataset.browserId === focusedBrowserId)?.focus();
+      }
     }
   }
 }
