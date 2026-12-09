@@ -13,7 +13,7 @@ afterEach(() => {
   vi.resetModules();
 });
 
-it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "shortcut from copy during redraw", "shortcut from copy after reactivation", "shortcut from copy deliberately refocused", "shortcut from copy during inactive redraw", "manual scroll", "fractional scroll", "scroll and return", "wheel without scrolling", "automatic clamp", "clamp before waiting notice", "bottom anchoring after waiting notice"])("handles a failed launch after %s", async (scenario) => {
+it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "shortcut from copy during redraw", "shortcut from copy after reactivation", "shortcut from copy deliberately refocused", "shortcut from copy during inactive redraw", "manual scroll", "fractional scroll", "scroll and return", "wheel without scrolling", "automatic clamp", "clamp before waiting notice", "bottom anchoring after waiting notice", "wheel to new bottom after waiting notice"])("handles a failed launch after %s", async (scenario) => {
   document.body.innerHTML = '<main id="app"></main>';
   let failLaunch!: (error: Error) => void;
   let updateCandidates!: () => void;
@@ -43,7 +43,7 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
   vi.spyOn(list, "scrollHeight", "get").mockReturnValue(400);
   vi.spyOn(list, "clientHeight", "get").mockImplementation(() => listHeight);
   if (scenario === "automatic clamp") list.scrollTop = 236;
-  const waitingNotice = scenario === "clamp before waiting notice" || scenario === "bottom anchoring after waiting notice";
+  const waitingNotice = scenario.endsWith("waiting notice");
   if (waitingNotice) {
     let offset = 280;
     vi.spyOn(list, "scrollTop", "get").mockImplementation(() => {
@@ -91,8 +91,12 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
     // Progress frees height and clamps the offset. A waiting notice then
     // takes some height back. Chromium can anchor the list to the new end.
     expect(list.scrollTop).toBe(240);
-    vi.spyOn(list, "scrollTop", "get").mockReturnValue(scenario === "bottom anchoring after waiting notice" ? 260 : 240);
+    const offset = vi.spyOn(list, "scrollTop", "get").mockReturnValue(scenario === "bottom anchoring after waiting notice" ? 260 : 240);
     listHeight = 140;
+    if (scenario === "wheel to new bottom after waiting notice") {
+      list.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 100 }));
+      offset.mockReturnValue(260);
+    }
     list.dispatchEvent(new Event("scroll"));
   }
   if (scenario === "shortcut from copy after reactivation") {
@@ -127,6 +131,9 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
   if (scenario === "other control" || scenario === "shortcut from copy deliberately refocused") {
     expect(document.activeElement).toBe(copy);
     expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "open_browser")).toHaveLength(1);
+  } else if (scenario === "wheel to new bottom after waiting notice") {
+    expect(document.activeElement).toBe(document.body);
+    expect(list.scrollTop).toBe(260);
   } else if (scenario === "manual scroll" || scenario === "fractional scroll" || scenario === "scroll and return") {
     expect(document.activeElement).toBe(document.body);
     expect(list.scrollTop).toBe(scenario === "manual scroll" ? 250 : scenario === "fractional scroll" ? 10 : 0);

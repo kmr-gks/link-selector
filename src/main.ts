@@ -233,6 +233,10 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
     return true;
   };
   let scrolledList = false;
+  let listResizeObserver: ResizeObserver | undefined;
+  const trackListScroll = (list: HTMLUListElement) => {
+    if (!scrolledList && !keptListScroll(list)) scrolledList = true;
+  };
   let failed = false;
   if (command === "open_browser") {
     launchingLinkId = id;
@@ -250,16 +254,32 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
     }, options);
     app.addEventListener("scroll", (event) => {
       const list = event.target;
-      if (list instanceof HTMLUListElement && list.matches(".browsers") && !keptListScroll(list)) {
-        scrolledList = true;
-      }
+      if (list instanceof HTMLUListElement && list.matches(".browsers")) trackListScroll(list);
     }, { ...options, capture: true });
+    // Measure any pending layout change before the browser applies user input.
+    // A gesture that does not actually scroll still leaves the retry eligible.
+    for (const eventName of ["wheel", "touchmove", "pointerdown", "keydown"]) {
+      app.addEventListener(eventName, (event) => {
+        const target = event.target;
+        const list = target instanceof Element && target.closest<HTMLUListElement>(".browsers");
+        if (list) trackListScroll(list);
+      }, { ...options, capture: true });
+    }
   } else {
     cancelingLinkId = id;
   }
   updatePickerActions(id);
   const listAtLaunch = app.querySelector<HTMLUListElement>(".browsers");
-  if (listAtLaunch) listScroll = readListScroll(listAtLaunch);
+  if (listAtLaunch) {
+    listScroll = readListScroll(listAtLaunch);
+    if (command === "open_browser" && typeof ResizeObserver !== "undefined") {
+      // Native scrollbars may not dispatch input events to the document.
+      listResizeObserver = new ResizeObserver(() => {
+        if (listAtLaunch.isConnected) trackListScroll(listAtLaunch);
+      });
+      listResizeObserver.observe(listAtLaunch);
+    }
+  }
   try {
     await invoke(command, { id, browserId: browser?.id });
     if (current?.id === id) closingLinkId = id;
@@ -268,6 +288,7 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
     if (current?.id === id) statusMessage = String(error);
   } finally {
     interactions.abort();
+    listResizeObserver?.disconnect();
     if (command === "open_browser" && launchingLinkId === id) launchingLinkId = undefined;
     if (command === "cancel_link" && cancelingLinkId === id) cancelingLinkId = undefined;
     if (current?.id === id) {
