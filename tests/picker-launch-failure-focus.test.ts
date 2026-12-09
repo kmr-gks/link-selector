@@ -12,7 +12,7 @@ afterEach(() => {
   vi.resetModules();
 });
 
-it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "manual scroll", "automatic clamp"])("handles a failed launch after %s", async (scenario) => {
+it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "manual scroll", "scroll and return", "wheel without scrolling", "automatic clamp"])("handles a failed launch after %s", async (scenario) => {
   document.body.innerHTML = '<main id="app"></main>';
   let failLaunch!: (error: Error) => void;
   vi.mocked(invoke).mockImplementation(async (command) => {
@@ -50,7 +50,15 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
     document.body.focus();
     document.body.removeAttribute("tabindex");
   }
-  if (scenario === "manual scroll") list.scrollTop = 350;
+  if (scenario === "wheel without scrolling") {
+    listHeight = 400;
+    list.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 100 }));
+  }
+  if (scenario === "manual scroll" || scenario === "scroll and return") {
+    list.scrollTop = 250;
+    list.dispatchEvent(new Event("scroll"));
+    if (scenario === "scroll and return") list.scrollTop = 0;
+  }
   if (scenario === "automatic clamp") {
     listHeight = 400;
     list.scrollTop = 0;
@@ -60,9 +68,9 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
 
   await vi.waitFor(() => expect(choice().disabled).toBe(false));
   if (scenario === "other control") expect(document.activeElement).toBe(copy);
-  else if (scenario === "manual scroll") {
+  else if (scenario === "manual scroll" || scenario === "scroll and return") {
     expect(document.activeElement).toBe(document.body);
-    expect(list.scrollTop).toBe(350);
+    expect(list.scrollTop).toBe(scenario === "manual scroll" ? 250 : 0);
   } else {
     const expected = numberShortcut ? second() : choice();
     expect(document.activeElement).toBe(expected);

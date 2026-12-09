@@ -202,6 +202,10 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
   const focusAtLaunch = document.activeElement;
   const interactions = new AbortController();
   let movedFocus = false;
+  const listAtLaunch = app.querySelector<HTMLUListElement>(".browsers");
+  const scrollAtLaunch = listAtLaunch?.scrollTop;
+  const keptListScroll = (list: HTMLUListElement) => scrollAtLaunch !== undefined &&
+    Math.abs(list.scrollTop - clampListScroll(list, scrollAtLaunch)) < 1;
   let scrolledList = false;
   let failed = false;
   if (command === "open_browser") {
@@ -211,16 +215,16 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
     document.addEventListener("focusin", (event) => {
       if (event.target !== document.body) movedFocus = true;
     }, options);
-    const recordScrollIntent = (event: Event) => {
-      if (event.target instanceof Element && event.target.closest(".browsers")) scrolledList = true;
-    };
-    app.addEventListener("wheel", recordScrollIntent, options);
-    app.addEventListener("touchmove", recordScrollIntent, options);
+    app.addEventListener("scroll", (event) => {
+      const list = event.target;
+      if (list instanceof HTMLUListElement && list.matches(".browsers") && !keptListScroll(list)) {
+        scrolledList = true;
+      }
+    }, { ...options, capture: true });
   } else {
     cancelingLinkId = id;
   }
   updatePickerActions(id);
-  const launchScrollTop = app.querySelector(".browsers")?.scrollTop;
   try {
     await invoke(command, { id, browserId: browser?.id });
     if (current?.id === id) closingLinkId = id;
@@ -233,8 +237,7 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
     if (command === "cancel_link" && cancelingLinkId === id) cancelingLinkId = undefined;
     if (current?.id === id) {
       const list = app.querySelector<HTMLUListElement>(".browsers");
-      const keptScroll = !scrolledList && list && launchScrollTop !== undefined &&
-        Math.abs(list.scrollTop - clampListScroll(list, launchScrollTop)) < 1;
+      const keptScroll = !scrolledList && list && keptListScroll(list);
       updatePickerActions(id);
       updatePickerMessage(".status", statusText());
       if (failed && command === "open_browser" && browser && keptScroll && !movedFocus &&
