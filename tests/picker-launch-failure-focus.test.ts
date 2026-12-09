@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { listenPickerEvent } from "../src/picker-events";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("../src/picker-events", () => ({ listenPickerEvent: vi.fn().mockResolvedValue(undefined) }));
@@ -12,13 +13,18 @@ afterEach(() => {
   vi.resetModules();
 });
 
-it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "manual scroll", "scroll and return", "wheel without scrolling", "automatic clamp"])("handles a failed launch after %s", async (scenario) => {
+it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "shortcut from copy during redraw", "manual scroll", "scroll and return", "wheel without scrolling", "automatic clamp"])("handles a failed launch after %s", async (scenario) => {
   document.body.innerHTML = '<main id="app"></main>';
   let failLaunch!: (error: Error) => void;
+  let updateCandidates!: () => void;
+  let browserName = "Browser";
+  vi.mocked(listenPickerEvent).mockImplementation(async (event, callback) => {
+    if (event === "picker-changed") updateCandidates = () => callback({ event, id: 1, payload: null as never });
+  });
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "picker_state") return {
       id: 1, url: "https://example.com/", waiting: 0,
-      browsers: [{ id: "browser", name: "Browser" }, { id: "second", name: "Second browser" }],
+      browsers: [{ id: "browser", name: browserName }, { id: "second", name: "Second browser" }],
     } as never;
     if (command === "open_browser") return new Promise((_, reject) => { failLaunch = reject; });
     return {} as never;
@@ -37,7 +43,7 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
   vi.spyOn(list, "scrollHeight", "get").mockReturnValue(400);
   vi.spyOn(list, "clientHeight", "get").mockImplementation(() => listHeight);
   if (scenario === "automatic clamp") list.scrollTop = 236;
-  const fromCopy = scenario === "shortcut from copy";
+  const fromCopy = scenario.startsWith("shortcut from copy");
   const numberShortcut = scenario === "number shortcut" || fromCopy;
   (fromCopy ? copy : choice()).focus();
   if (numberShortcut) keydown(new KeyboardEvent("keydown", { key: "2" }));
@@ -63,6 +69,14 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
     listHeight = 400;
     list.scrollTop = 0;
     list.dispatchEvent(new Event("scroll"));
+  }
+  if (scenario === "shortcut from copy during redraw") {
+    browserName = "Renamed browser";
+    updateCandidates();
+    await vi.waitFor(() => expect(choice().textContent).toContain(browserName));
+    const replacement = document.querySelector(".copy-link");
+    expect(replacement).not.toBe(copy);
+    expect(document.activeElement).toBe(replacement);
   }
   failLaunch(new Error("temporary browser launch failure"));
 

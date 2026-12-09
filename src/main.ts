@@ -43,6 +43,7 @@ let listScrollCorrection: ListScrollCorrection | undefined;
 let growthScrollObserver: ResizeObserver | undefined;
 let checkListScrollCorrection: (() => void) | undefined;
 let launchingLinkId: number | undefined;
+let pickerFocusReplacement: { from: Element; to: HTMLElement } | undefined;
 let statusMessage = "";
 let closingLinkId: number | undefined;
 let cancelingLinkId: number | undefined;
@@ -199,7 +200,7 @@ function updatePickerActions(id: number) {
 async function processLink(command: "open_browser" | "cancel_link", browser?: Browser) {
   if (!current || isDismissing(current.id) || (current.id === launchingLinkId && command === "open_browser")) return;
   const { id } = current;
-  const focusAtLaunch = document.activeElement;
+  let focusAtLaunch = document.activeElement;
   const interactions = new AbortController();
   let movedFocus = false;
   const listAtLaunch = app.querySelector<HTMLUListElement>(".browsers");
@@ -213,7 +214,12 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
     setStatus("");
     const options = { signal: interactions.signal, passive: true };
     document.addEventListener("focusin", (event) => {
-      if (event.target !== document.body) movedFocus = true;
+      const replacement = pickerFocusReplacement;
+      if (replacement && event.target === replacement.to) {
+        if (focusAtLaunch === replacement.from) focusAtLaunch = replacement.to;
+      } else if (event.target !== document.body) {
+        movedFocus = true;
+      }
     }, options);
     app.addEventListener("scroll", (event) => {
       const list = event.target;
@@ -515,7 +521,11 @@ function render(preserveInteraction = false) {
     status,
     footer,
   );
-  focusTarget?.focus({ preventScroll: true });
+  if (focused && focusTarget) {
+    pickerFocusReplacement = { from: focused, to: focusTarget };
+    focusTarget.focus({ preventScroll: true });
+    pickerFocusReplacement = undefined;
+  }
   if (urlScroll !== undefined) urlRegion.scrollTop = urlScroll;
   if (listScroll !== undefined) list.scrollTop = listScroll;
   const restoredScroll = list.scrollTop;
