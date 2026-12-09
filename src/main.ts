@@ -74,6 +74,12 @@ function button(label: string, className: string, action: () => void) {
   return node;
 }
 
+function pausePickerRefresh() {
+  refreshPaused = true;
+  ++requestNumber;
+  window.clearTimeout(refreshTimeout);
+}
+
 function showLoadError(message: string, retry: () => Promise<void>, pauseRefreshOnClose = false) {
   clearListScrollCorrection();
   pickerEffects = undefined;
@@ -88,11 +94,7 @@ function showLoadError(message: string, retry: () => Promise<void>, pauseRefresh
     });
   });
   const close = button("閉じる", "secondary close-load-error", () => {
-    if (pauseRefreshOnClose) {
-      refreshPaused = true;
-      ++requestNumber;
-      window.clearTimeout(refreshTimeout);
-    }
+    if (pauseRefreshOnClose) pausePickerRefresh();
     const dismissedRequest = requestNumber;
     void invoke("close_picker_error").catch(() => {
       if (pauseRefreshOnClose && refreshPaused && requestNumber === dismissedRequest) {
@@ -613,7 +615,11 @@ function subscribeOnce<T>(event: string, handler: EventCallback<T>, onSubscribed
     .then(onSubscribed);
 }
 
-const subscribeToPickerChanges = subscribeOnce<number | null>("picker-changed", ({ payload: finishedId }) => {
+const subscribeToPickerChanges = subscribeOnce<number | null | "hidden">("picker-changed", ({ payload: finishedId }) => {
+  if (finishedId === "hidden") {
+    pausePickerRefresh();
+    return;
+  }
   refreshPaused = false;
   if (current && current.id === finishedId) {
     closingLinkId = finishedId;

@@ -933,7 +933,10 @@ fn main() {
                         PickerClose::Finish(id) => finish_link(&webview, id),
                         PickerClose::Hide => {
                             // Closing an unrendered picker hides it without discarding its link.
-                            let _ = webview.hide();
+                            if webview.hide().is_ok() {
+                                let _ =
+                                    webview.emit_to(webview.label(), "picker-changed", "hidden");
+                            }
                         }
                         PickerClose::Destroy => {
                             let _ = webview.destroy();
