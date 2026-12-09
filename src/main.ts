@@ -46,6 +46,7 @@ let growthScrollObserver: ResizeObserver | undefined;
 let checkListScrollCorrection: (() => void) | undefined;
 let launchingLinkId: number | undefined;
 const pickerFocusOrigins = new WeakMap<Element, Element>();
+let restoringPickerFocus = false;
 let statusMessage = "";
 let closingLinkId: number | undefined;
 let cancelingLinkId: number | undefined;
@@ -210,6 +211,7 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
   const focusAtLaunch = focused && (pickerFocusOrigins.get(focused) ?? focused);
   const interactions = new AbortController();
   let movedFocus = false;
+  let leftLaunchFocus = false;
   let listScroll: { top: number; bottom: number } | undefined;
   const readListScroll = (list: HTMLUListElement) => ({
     top: list.scrollTop,
@@ -234,10 +236,15 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
     launchingLinkId = id;
     setStatus("");
     const options = { signal: interactions.signal, passive: true };
+    document.addEventListener("focusout", (event) => {
+      const target = event.target;
+      if (!restoringPickerFocus && document.hasFocus() && target instanceof Element &&
+        (pickerFocusOrigins.get(target) ?? target) === focusAtLaunch) leftLaunchFocus = true;
+    }, options);
     document.addEventListener("focusin", (event) => {
       const target = event.target;
-      if (target instanceof Element && target !== document.body &&
-        (pickerFocusOrigins.get(target) ?? target) !== focusAtLaunch) movedFocus = true;
+      if (!restoringPickerFocus && target instanceof Element && target !== document.body &&
+        (leftLaunchFocus || (pickerFocusOrigins.get(target) ?? target) !== focusAtLaunch)) movedFocus = true;
     }, options);
     app.addEventListener("scroll", (event) => {
       const list = event.target;
@@ -535,6 +542,7 @@ function render(preserveInteraction = false) {
   else if (focused?.matches(".cancel-link")) focusTarget = cancel;
   const waiting = element("p", "waiting", waitingMessage(current.waiting));
   waiting.setAttribute("role", "status");
+  restoringPickerFocus = focused !== null && focusTarget !== undefined;
   app.replaceChildren(
     header,
     browsers.length ? list : element("p", "instructions", "このリンクを開けるブラウザが見つかりませんでした。"),
@@ -546,6 +554,7 @@ function render(preserveInteraction = false) {
     pickerFocusOrigins.set(focusTarget, pickerFocusOrigins.get(focused) ?? focused);
     focusTarget.focus({ preventScroll: true });
   }
+  restoringPickerFocus = false;
   if (urlScroll !== undefined) urlRegion.scrollTop = urlScroll;
   if (listScroll !== undefined) list.scrollTop = listScroll;
   const restoredScroll = list.scrollTop;

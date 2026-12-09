@@ -13,7 +13,7 @@ afterEach(() => {
   vi.resetModules();
 });
 
-it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "shortcut from copy during redraw", "shortcut from copy after reactivation", "shortcut from copy during inactive redraw", "manual scroll", "scroll and return", "wheel without scrolling", "automatic clamp", "clamp before waiting notice", "bottom anchoring after waiting notice"])("handles a failed launch after %s", async (scenario) => {
+it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "shortcut from copy during redraw", "shortcut from copy after reactivation", "shortcut from copy deliberately refocused", "shortcut from copy during inactive redraw", "manual scroll", "scroll and return", "wheel without scrolling", "automatic clamp", "clamp before waiting notice", "bottom anchoring after waiting notice"])("handles a failed launch after %s", async (scenario) => {
   document.body.innerHTML = '<main id="app"></main>';
   let failLaunch!: (error: Error) => void;
   let updateCandidates!: () => void;
@@ -90,7 +90,18 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
     list.dispatchEvent(new Event("scroll"));
   }
   if (scenario === "shortcut from copy after reactivation") {
+    const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    copy.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    hasFocus.mockReturnValue(true);
     copy.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+  }
+  if (scenario === "shortcut from copy deliberately refocused") {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    copy.blur();
+    expect(document.activeElement).toBe(document.body);
+    copy.focus();
+    copy.click();
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("copy_link", { id: 1 });
   }
   if (scenario === "shortcut from copy during redraw" || scenario === "shortcut from copy during inactive redraw") {
     const preventFocusNotification = (event: Event) => event.stopPropagation();
@@ -107,8 +118,10 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
   failLaunch(new Error("temporary browser launch failure"));
 
   await vi.waitFor(() => expect(choice().disabled).toBe(false));
-  if (scenario === "other control") expect(document.activeElement).toBe(copy);
-  else if (scenario === "manual scroll" || scenario === "scroll and return") {
+  if (scenario === "other control" || scenario === "shortcut from copy deliberately refocused") {
+    expect(document.activeElement).toBe(copy);
+    expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "open_browser")).toHaveLength(1);
+  } else if (scenario === "manual scroll" || scenario === "scroll and return") {
     expect(document.activeElement).toBe(document.body);
     expect(list.scrollTop).toBe(scenario === "manual scroll" ? 250 : 0);
   } else {
