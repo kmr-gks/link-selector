@@ -684,6 +684,39 @@ describe("main picker initialization", () => {
     expect(request.mock.calls.filter(([command]) => command === "picker_state")).toEqual([["picker_state"]]);
   });
 
+  it.each(["before subscription", "during candidate read"])("pauses initialization when closed %s", async (when) => {
+    failEvent = queueChanged;
+    failuresRemaining = 2;
+    isVisible.mockResolvedValue(true);
+    let finishFirstRead: ((view: typeof link) => void) | undefined;
+    let reads = 0;
+    request.mockImplementation(async (command) => {
+      if (command === "picker_state") {
+        if (++reads === 1 && when === "during candidate read") {
+          return new Promise<typeof link>((resolve) => { finishFirstRead = resolve; }) as never;
+        }
+        return link as never;
+      }
+      return undefined as never;
+    });
+
+    await import("../src/main");
+    await vi.advanceTimersByTimeAsync(when === "during candidate read" ? 250 : 0);
+    expect(reads).toBe(when === "during candidate read" ? 1 : 0);
+    document.querySelector<HTMLButtonElement>(".close-load-error")!.click();
+    expect(request).toHaveBeenCalledWith("close_picker_error");
+    finishFirstRead?.(link);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(reads).toBe(when === "during candidate read" ? 1 : 0);
+    expect(document.querySelector(".browser")).toBeNull();
+    expect(request).not.toHaveBeenCalledWith("picker_rendered", { id: link.id });
+    expect(request).not.toHaveBeenCalledWith("fit_picker", expect.anything());
+
+    subscriptions.get(queueChanged)!(null);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.querySelector(".link-url")?.textContent).toBe(link.url);
+  });
+
   it("recovers manually after a persistent failure while retaining the working subscription", async () => {
     isVisible.mockResolvedValue(true);
     failEvent = queueChanged;

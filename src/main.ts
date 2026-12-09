@@ -102,7 +102,7 @@ function showLoadError(message: string, retry: () => Promise<void>, pauseRefresh
     void invoke("close_picker_error").catch(() => {
       if (pauseRefreshOnClose && refreshPaused && requestNumber === dismissedRequest) {
         refreshPaused = false;
-        void refresh();
+        void retry();
       }
     });
   });
@@ -703,7 +703,7 @@ async function initializePicker(delay = 250) {
     await subscribeToPickerChanges();
   } catch {
     if (isMainWindow && !app.querySelector(".close-load-error")) {
-      showLoadError("選択画面を初期化できませんでした。", retryPickerInitialization);
+      showLoadError("選択画面を初期化できませんでした。", retryPickerInitialization, true);
     }
     initializationTimeout = window.setTimeout(() => {
       void initializePicker(Math.min(delay * 2, 4000));
