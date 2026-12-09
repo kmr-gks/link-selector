@@ -36,6 +36,7 @@ let current: Picker | null = null;
 let requestNumber = 0;
 let refreshTimeout: number | undefined;
 let refreshInFlight: Promise<void> | undefined;
+let refreshPaused = false;
 let pendingListGrowthId: number | undefined;
 let pendingStatusGrowth: object | undefined;
 let listScrollCorrection: ListScrollCorrection | undefined;
@@ -73,20 +74,32 @@ function button(label: string, className: string, action: () => void) {
   return node;
 }
 
-function showLoadError(message: string, retry: () => Promise<void>) {
+function showLoadError(message: string, retry: () => Promise<void>, pauseRefreshOnClose = false) {
   clearListScrollCorrection();
   pickerEffects = undefined;
   app.classList.remove("picker");
   const error = element("p", "instructions", message);
   error.setAttribute("role", "alert");
   const reload = button("再読み込み", "primary", () => {
+    if (pauseRefreshOnClose) refreshPaused = false;
     reload.disabled = true;
     void retry().finally(() => {
       reload.disabled = false;
     });
   });
   const close = button("閉じる", "secondary close-load-error", () => {
-    void invoke("close_picker_error").catch(() => {});
+    if (pauseRefreshOnClose) {
+      refreshPaused = true;
+      ++requestNumber;
+      window.clearTimeout(refreshTimeout);
+    }
+    const dismissedRequest = requestNumber;
+    void invoke("close_picker_error").catch(() => {
+      if (pauseRefreshOnClose && refreshPaused && requestNumber === dismissedRequest) {
+        refreshPaused = false;
+        void refresh();
+      }
+    });
   });
   const actions = element("div", "actions");
   actions.append(reload, close);
@@ -100,6 +113,7 @@ function retryPickerEffects() {
 }
 
 function refresh(retryDelay?: number): Promise<void> {
+  if (refreshPaused) return Promise.resolve();
   const pending = fetchPicker(retryDelay).finally(() => {
     if (refreshInFlight === pending) refreshInFlight = undefined;
   });
@@ -157,7 +171,7 @@ async function fetchPicker(retryDelay?: number) {
     statusMessage = "";
     pendingStatusGrowth = undefined;
     const message = "選択画面を読み込めませんでした。";
-    if (app.querySelector('[role="alert"]')?.textContent !== message) showLoadError(message, refresh);
+    if (app.querySelector('[role="alert"]')?.textContent !== message) showLoadError(message, refresh, true);
   } finally {
     if (deferredDuringRefresh === notifications) deferredDuringRefresh = undefined;
   }
@@ -584,6 +598,7 @@ function subscribeOnce<T>(event: string, handler: EventCallback<T>, onSubscribed
 }
 
 const subscribeToPickerChanges = subscribeOnce<number | null>("picker-changed", ({ payload: finishedId }) => {
+  refreshPaused = false;
   if (current && current.id === finishedId) {
     closingLinkId = finishedId;
     updatePickerActions(finishedId);
