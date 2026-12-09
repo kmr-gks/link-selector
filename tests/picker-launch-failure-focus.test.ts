@@ -7,11 +7,12 @@ vi.mock("../src/picker-events", () => ({ listenPickerEvent: vi.fn().mockResolved
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: "main" }) }));
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.clearAllMocks();
   vi.resetModules();
 });
 
-it.each(["same choice", "other control", "number shortcut", "manual scroll"])("handles a failed launch after %s", async (scenario) => {
+it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "manual scroll", "automatic clamp"])("handles a failed launch after %s", async (scenario) => {
   document.body.innerHTML = '<main id="app"></main>';
   let failLaunch!: (error: Error) => void;
   vi.mocked(invoke).mockImplementation(async (command) => {
@@ -32,18 +33,29 @@ it.each(["same choice", "other control", "number shortcut", "manual scroll"])("h
   await vi.waitFor(() => expect(choice()).not.toBeNull());
   const copy = document.querySelector<HTMLButtonElement>(".copy-link")!;
   const list = document.querySelector<HTMLUListElement>(".browsers")!;
-  choice().focus();
-  if (scenario === "number shortcut") keydown(new KeyboardEvent("keydown", { key: "2" }));
+  let listHeight = 100;
+  vi.spyOn(list, "scrollHeight", "get").mockReturnValue(400);
+  vi.spyOn(list, "clientHeight", "get").mockImplementation(() => listHeight);
+  if (scenario === "automatic clamp") list.scrollTop = 236;
+  const fromCopy = scenario === "shortcut from copy";
+  const numberShortcut = scenario === "number shortcut" || fromCopy;
+  (fromCopy ? copy : choice()).focus();
+  if (numberShortcut) keydown(new KeyboardEvent("keydown", { key: "2" }));
   else choice().click();
   await vi.waitFor(() => expect(choice().disabled).toBe(true));
   // A WebView blurs a focused button when it is disabled.
   if (scenario === "other control") copy.focus();
-  else {
+  else if (!fromCopy) {
     document.body.tabIndex = -1;
     document.body.focus();
     document.body.removeAttribute("tabindex");
   }
   if (scenario === "manual scroll") list.scrollTop = 350;
+  if (scenario === "automatic clamp") {
+    listHeight = 400;
+    list.scrollTop = 0;
+    list.dispatchEvent(new Event("scroll"));
+  }
   failLaunch(new Error("temporary browser launch failure"));
 
   await vi.waitFor(() => expect(choice().disabled).toBe(false));
@@ -52,7 +64,7 @@ it.each(["same choice", "other control", "number shortcut", "manual scroll"])("h
     expect(document.activeElement).toBe(document.body);
     expect(list.scrollTop).toBe(350);
   } else {
-    const expected = scenario === "number shortcut" ? second() : choice();
+    const expected = numberShortcut ? second() : choice();
     expect(document.activeElement).toBe(expected);
     expected.click();
     const launches = vi.mocked(invoke).mock.calls.filter(([command]) => command === "open_browser");

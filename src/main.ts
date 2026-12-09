@@ -197,10 +197,23 @@ function updatePickerActions(id: number) {
 async function processLink(command: "open_browser" | "cancel_link", browser?: Browser) {
   if (!current || isDismissing(current.id) || (current.id === launchingLinkId && command === "open_browser")) return;
   const { id } = current;
+  const focusAtLaunch = document.activeElement;
+  const interactions = new AbortController();
+  let movedFocus = false;
+  let scrolledList = false;
   let failed = false;
   if (command === "open_browser") {
     launchingLinkId = id;
     setStatus("");
+    const options = { signal: interactions.signal, passive: true };
+    document.addEventListener("focusin", (event) => {
+      if (event.target !== document.body) movedFocus = true;
+    }, options);
+    const recordScrollIntent = (event: Event) => {
+      if (event.target instanceof Element && event.target.closest(".browsers")) scrolledList = true;
+    };
+    app.addEventListener("wheel", recordScrollIntent, options);
+    app.addEventListener("touchmove", recordScrollIntent, options);
   } else {
     cancelingLinkId = id;
   }
@@ -213,15 +226,18 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
     failed = true;
     if (current?.id === id) statusMessage = String(error);
   } finally {
+    interactions.abort();
     if (command === "open_browser" && launchingLinkId === id) launchingLinkId = undefined;
     if (command === "cancel_link" && cancelingLinkId === id) cancelingLinkId = undefined;
     if (current?.id === id) {
-      const list = app.querySelector(".browsers");
-      const keptScroll = list?.scrollTop === launchScrollTop;
+      const list = app.querySelector<HTMLUListElement>(".browsers");
+      const keptScroll = !scrolledList && list && launchScrollTop !== undefined &&
+        Math.abs(list.scrollTop - clampListScroll(list, launchScrollTop)) < 1;
       updatePickerActions(id);
       updatePickerMessage(".status", statusText());
-      if (failed && command === "open_browser" && browser && keptScroll && document.activeElement === document.body) {
-        const choices = list?.querySelectorAll<HTMLButtonElement>(".browser:enabled") ?? [];
+      if (failed && command === "open_browser" && browser && keptScroll && !movedFocus &&
+        (document.activeElement === document.body || document.activeElement === focusAtLaunch)) {
+        const choices = list.querySelectorAll<HTMLButtonElement>(".browser:enabled");
         Array.from(choices).find((choice) => choice.dataset.browserId === browser.id)?.focus();
       }
     }
