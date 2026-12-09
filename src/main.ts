@@ -44,7 +44,7 @@ let listScrollCorrection: ListScrollCorrection | undefined;
 let growthScrollObserver: ResizeObserver | undefined;
 let checkListScrollCorrection: (() => void) | undefined;
 let launchingLinkId: number | undefined;
-let pickerFocusReplacement: { from: Element; to: HTMLElement } | undefined;
+const pickerFocusOrigins = new WeakMap<Element, Element>();
 let statusMessage = "";
 let closingLinkId: number | undefined;
 let cancelingLinkId: number | undefined;
@@ -201,7 +201,8 @@ function updatePickerActions(id: number) {
 async function processLink(command: "open_browser" | "cancel_link", browser?: Browser) {
   if (!current || isDismissing(current.id) || (current.id === launchingLinkId && command === "open_browser")) return;
   const { id } = current;
-  let focusAtLaunch = document.activeElement;
+  const focused = document.activeElement;
+  const focusAtLaunch = focused && (pickerFocusOrigins.get(focused) ?? focused);
   const interactions = new AbortController();
   let movedFocus = false;
   let scrollAtLaunch: number | undefined;
@@ -214,12 +215,9 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
     setStatus("");
     const options = { signal: interactions.signal, passive: true };
     document.addEventListener("focusin", (event) => {
-      const replacement = pickerFocusReplacement;
-      if (replacement && event.target === replacement.to) {
-        if (focusAtLaunch === replacement.from) focusAtLaunch = replacement.to;
-      } else if (event.target !== document.body) {
-        movedFocus = true;
-      }
+      const target = event.target;
+      if (target instanceof Element && target !== document.body &&
+        (pickerFocusOrigins.get(target) ?? target) !== focusAtLaunch) movedFocus = true;
     }, options);
     app.addEventListener("scroll", (event) => {
       const list = event.target;
@@ -247,8 +245,9 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
       const keptScroll = !scrolledList && list && keptListScroll(list);
       updatePickerActions(id);
       updatePickerMessage(".status", statusText());
-      if (failed && command === "open_browser" && browser && keptScroll && !movedFocus &&
-        (document.activeElement === document.body || document.activeElement === focusAtLaunch)) {
+      const active = document.activeElement;
+      if (failed && command === "open_browser" && browser && keptScroll && !movedFocus && active &&
+        (active === document.body || (pickerFocusOrigins.get(active) ?? active) === focusAtLaunch)) {
         const choices = list.querySelectorAll<HTMLButtonElement>(".browser:enabled");
         Array.from(choices).find((choice) => choice.dataset.browserId === browser.id)?.focus();
       }
@@ -523,9 +522,8 @@ function render(preserveInteraction = false) {
     footer,
   );
   if (focused && focusTarget) {
-    pickerFocusReplacement = { from: focused, to: focusTarget };
+    pickerFocusOrigins.set(focusTarget, pickerFocusOrigins.get(focused) ?? focused);
     focusTarget.focus({ preventScroll: true });
-    pickerFocusReplacement = undefined;
   }
   if (urlScroll !== undefined) urlRegion.scrollTop = urlScroll;
   if (listScroll !== undefined) list.scrollTop = listScroll;

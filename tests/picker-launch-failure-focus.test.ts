@@ -13,7 +13,7 @@ afterEach(() => {
   vi.resetModules();
 });
 
-it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "shortcut from copy during redraw", "manual scroll", "scroll and return", "wheel without scrolling", "automatic clamp", "clamp before waiting notice"])("handles a failed launch after %s", async (scenario) => {
+it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "shortcut from copy during redraw", "shortcut from copy after reactivation", "shortcut from copy during inactive redraw", "manual scroll", "scroll and return", "wheel without scrolling", "automatic clamp", "clamp before waiting notice"])("handles a failed launch after %s", async (scenario) => {
   document.body.innerHTML = '<main id="app"></main>';
   let failLaunch!: (error: Error) => void;
   let updateCandidates!: () => void;
@@ -85,11 +85,18 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
     listHeight = 140;
     list.dispatchEvent(new Event("scroll"));
   }
-  if (scenario === "shortcut from copy during redraw") {
+  if (scenario === "shortcut from copy after reactivation") {
+    copy.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+  }
+  if (scenario === "shortcut from copy during redraw" || scenario === "shortcut from copy during inactive redraw") {
+    const preventFocusNotification = (event: Event) => event.stopPropagation();
+    const inactive = scenario === "shortcut from copy during inactive redraw";
+    if (inactive) window.addEventListener("focusin", preventFocusNotification, { capture: true, once: true });
     browserName = "Renamed browser";
     updateCandidates();
     await vi.waitFor(() => expect(choice().textContent).toContain(browserName));
     const replacement = document.querySelector(".copy-link");
+    if (inactive) window.removeEventListener("focusin", preventFocusNotification, true);
     expect(replacement).not.toBe(copy);
     expect(document.activeElement).toBe(replacement);
   }
