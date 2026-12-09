@@ -222,12 +222,14 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
     const next = readListScroll(list);
     // A layout change can clamp the offset or keep a bottom-anchored list
     // pinned to its new end. Both are automatic scroll adjustments.
-    const keptOffset = Math.abs(next.top - clampListScroll(list, listScroll.top)) < 1;
-    const keptBottom = next.bottom !== listScroll.bottom &&
+    const clampedTop = Math.min(listScroll.top, next.bottom);
+    const keptOffset = Math.abs(next.top - clampedTop) < 1;
+    const boundsChanged = next.bottom !== listScroll.bottom;
+    const keptBottom = boundsChanged &&
       Math.abs(listScroll.top - listScroll.bottom) < 1 &&
       Math.abs(next.top - next.bottom) < 1;
     if (!keptOffset && !keptBottom) return false;
-    listScroll = next;
+    if (boundsChanged) listScroll = { top: keptBottom ? next.top : clampedTop, bottom: next.bottom };
     return true;
   };
   let scrolledList = false;

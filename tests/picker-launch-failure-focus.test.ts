@@ -13,7 +13,7 @@ afterEach(() => {
   vi.resetModules();
 });
 
-it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "shortcut from copy during redraw", "shortcut from copy after reactivation", "shortcut from copy deliberately refocused", "shortcut from copy during inactive redraw", "manual scroll", "scroll and return", "wheel without scrolling", "automatic clamp", "clamp before waiting notice", "bottom anchoring after waiting notice"])("handles a failed launch after %s", async (scenario) => {
+it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "shortcut from copy during redraw", "shortcut from copy after reactivation", "shortcut from copy deliberately refocused", "shortcut from copy during inactive redraw", "manual scroll", "fractional scroll", "scroll and return", "wheel without scrolling", "automatic clamp", "clamp before waiting notice", "bottom anchoring after waiting notice"])("handles a failed launch after %s", async (scenario) => {
   document.body.innerHTML = '<main id="app"></main>';
   let failLaunch!: (error: Error) => void;
   let updateCandidates!: () => void;
@@ -76,6 +76,12 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
     list.dispatchEvent(new Event("scroll"));
     if (scenario === "scroll and return") list.scrollTop = 0;
   }
+  if (scenario === "fractional scroll") {
+    for (let top = 0.5; top <= 10; top += 0.5) {
+      list.scrollTop = top;
+      list.dispatchEvent(new Event("scroll"));
+    }
+  }
   if (scenario === "automatic clamp") {
     listHeight = 400;
     list.scrollTop = 0;
@@ -121,9 +127,9 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
   if (scenario === "other control" || scenario === "shortcut from copy deliberately refocused") {
     expect(document.activeElement).toBe(copy);
     expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "open_browser")).toHaveLength(1);
-  } else if (scenario === "manual scroll" || scenario === "scroll and return") {
+  } else if (scenario === "manual scroll" || scenario === "fractional scroll" || scenario === "scroll and return") {
     expect(document.activeElement).toBe(document.body);
-    expect(list.scrollTop).toBe(scenario === "manual scroll" ? 250 : 0);
+    expect(list.scrollTop).toBe(scenario === "manual scroll" ? 250 : scenario === "fractional scroll" ? 10 : 0);
   } else {
     const expected = numberShortcut ? second() : choice();
     expect(document.activeElement).toBe(expected);
