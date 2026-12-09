@@ -396,8 +396,12 @@ impl PendingLinks {
         };
         match link.resize {
             ResizeTracking::NotShown => false,
-            ResizeTracking::AwaitingNormalSize { .. } => {
-                link.resize = ResizeTracking::Presented(size);
+            ResizeTracking::AwaitingNormalSize { was_presented } => {
+                link.resize = if was_presented {
+                    ResizeTracking::Presented(size)
+                } else {
+                    ResizeTracking::Loading(size)
+                };
                 false
             }
             ResizeTracking::Loading(last) | ResizeTracking::Presented(last) => {
@@ -825,8 +829,9 @@ mod tests {
         links.add([url("https://example.com/first")], None);
         links.track_restored_size(MAIN_WINDOW, 1);
         assert!(!links.record_resize(MAIN_WINDOW, restored));
-        assert!(!links.can_fit(MAIN_WINDOW, Some(1), false));
+        assert!(links.can_fit(MAIN_WINDOW, Some(1), false));
         assert!(links.record_resize(MAIN_WINDOW, manual));
+        assert!(!links.can_fit(MAIN_WINDOW, Some(1), false));
         assert!(!links.record_resize(MAIN_WINDOW, manual));
     }
 
@@ -1180,6 +1185,36 @@ mod tests {
         links.set_presented(MAIN_WINDOW, 2, fitted);
         assert!(!links.initial_fit_is_deferred(MAIN_WINDOW));
         assert!(!links.record_resize(MAIN_WINDOW, fitted));
+    }
+
+    #[test]
+    fn a_restore_before_the_first_fit_request_keeps_the_new_link_eligible_for_fitting() {
+        let mut links = PendingLinks::default();
+        let url = url("https://example.com/");
+        let old_size = Dimensions {
+            width: 460.0,
+            height: 640.0,
+        };
+        let new_size = Dimensions {
+            height: 465.0,
+            ..old_size
+        };
+        links.add([url.clone()], None);
+        links.set_presented(MAIN_WINDOW, 1, old_size);
+        links.finish(MAIN_WINDOW, 1).unwrap();
+        links.add([url], None);
+
+        links.track_restored_size(MAIN_WINDOW, 2);
+        assert!(!links.initial_fit_is_deferred(MAIN_WINDOW));
+        assert!(!links.record_resize(MAIN_WINDOW, old_size));
+        assert_eq!(
+            links.fit_growth_mode(MAIN_WINDOW, 2, false, false),
+            Some(false)
+        );
+        links.set_presented(MAIN_WINDOW, 2, new_size);
+        assert!(!links.record_resize(MAIN_WINDOW, new_size));
+        assert!(!links.can_fit(MAIN_WINDOW, Some(2), false));
+        assert_eq!(links.get(MAIN_WINDOW).unwrap().preferred_size, None);
     }
 
     #[test]
