@@ -204,8 +204,7 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
   let focusAtLaunch = document.activeElement;
   const interactions = new AbortController();
   let movedFocus = false;
-  const listAtLaunch = app.querySelector<HTMLUListElement>(".browsers");
-  const scrollAtLaunch = listAtLaunch?.scrollTop;
+  let scrollAtLaunch: number | undefined;
   const keptListScroll = (list: HTMLUListElement) => scrollAtLaunch !== undefined &&
     Math.abs(list.scrollTop - clampListScroll(list, scrollAtLaunch)) < 1;
   let scrolledList = false;
@@ -232,6 +231,7 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
     cancelingLinkId = id;
   }
   updatePickerActions(id);
+  scrollAtLaunch = app.querySelector<HTMLUListElement>(".browsers")?.scrollTop;
   try {
     await invoke(command, { id, browserId: browser?.id });
     if (current?.id === id) closingLinkId = id;

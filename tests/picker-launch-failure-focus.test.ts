@@ -13,7 +13,7 @@ afterEach(() => {
   vi.resetModules();
 });
 
-it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "shortcut from copy during redraw", "manual scroll", "scroll and return", "wheel without scrolling", "automatic clamp"])("handles a failed launch after %s", async (scenario) => {
+it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "shortcut from copy during redraw", "manual scroll", "scroll and return", "wheel without scrolling", "automatic clamp", "clamp before waiting notice"])("handles a failed launch after %s", async (scenario) => {
   document.body.innerHTML = '<main id="app"></main>';
   let failLaunch!: (error: Error) => void;
   let updateCandidates!: () => void;
@@ -43,6 +43,13 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
   vi.spyOn(list, "scrollHeight", "get").mockReturnValue(400);
   vi.spyOn(list, "clientHeight", "get").mockImplementation(() => listHeight);
   if (scenario === "automatic clamp") list.scrollTop = 236;
+  if (scenario === "clamp before waiting notice") {
+    let offset = 280;
+    vi.spyOn(list, "scrollTop", "get").mockImplementation(() => {
+      if (document.querySelector(".status")?.textContent?.includes("起動")) offset = Math.min(offset, 240);
+      return offset;
+    });
+  }
   const fromCopy = scenario.startsWith("shortcut from copy");
   const numberShortcut = scenario === "number shortcut" || fromCopy;
   (fromCopy ? copy : choice()).focus();
@@ -68,6 +75,14 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
   if (scenario === "automatic clamp") {
     listHeight = 400;
     list.scrollTop = 0;
+    list.dispatchEvent(new Event("scroll"));
+  }
+  if (scenario === "clamp before waiting notice") {
+    // Progress text frees some height and clamps the offset. A later waiting
+    // notice reduces that height without moving the already clamped offset.
+    expect(list.scrollTop).toBe(240);
+    vi.spyOn(list, "scrollTop", "get").mockReturnValue(240);
+    listHeight = 140;
     list.dispatchEvent(new Event("scroll"));
   }
   if (scenario === "shortcut from copy during redraw") {
