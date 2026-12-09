@@ -13,7 +13,7 @@ afterEach(() => {
   vi.resetModules();
 });
 
-it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "shortcut from copy during redraw", "shortcut from copy after reactivation", "shortcut from copy during inactive redraw", "manual scroll", "scroll and return", "wheel without scrolling", "automatic clamp", "clamp before waiting notice"])("handles a failed launch after %s", async (scenario) => {
+it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "shortcut from copy during redraw", "shortcut from copy after reactivation", "shortcut from copy during inactive redraw", "manual scroll", "scroll and return", "wheel without scrolling", "automatic clamp", "clamp before waiting notice", "bottom anchoring after waiting notice"])("handles a failed launch after %s", async (scenario) => {
   document.body.innerHTML = '<main id="app"></main>';
   let failLaunch!: (error: Error) => void;
   let updateCandidates!: () => void;
@@ -43,10 +43,14 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
   vi.spyOn(list, "scrollHeight", "get").mockReturnValue(400);
   vi.spyOn(list, "clientHeight", "get").mockImplementation(() => listHeight);
   if (scenario === "automatic clamp") list.scrollTop = 236;
-  if (scenario === "clamp before waiting notice") {
+  const waitingNotice = scenario === "clamp before waiting notice" || scenario === "bottom anchoring after waiting notice";
+  if (waitingNotice) {
     let offset = 280;
     vi.spyOn(list, "scrollTop", "get").mockImplementation(() => {
-      if (document.querySelector(".status")?.textContent?.includes("起動")) offset = Math.min(offset, 240);
+      if (document.querySelector(".status")?.textContent?.includes("起動")) {
+        offset = Math.min(offset, 240);
+        listHeight = 160;
+      }
       return offset;
     });
   }
@@ -77,11 +81,11 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
     list.scrollTop = 0;
     list.dispatchEvent(new Event("scroll"));
   }
-  if (scenario === "clamp before waiting notice") {
-    // Progress text frees some height and clamps the offset. A later waiting
-    // notice reduces that height without moving the already clamped offset.
+  if (waitingNotice) {
+    // Progress frees height and clamps the offset. A waiting notice then
+    // takes some height back. Chromium can anchor the list to the new end.
     expect(list.scrollTop).toBe(240);
-    vi.spyOn(list, "scrollTop", "get").mockReturnValue(240);
+    vi.spyOn(list, "scrollTop", "get").mockReturnValue(scenario === "bottom anchoring after waiting notice" ? 260 : 240);
     listHeight = 140;
     list.dispatchEvent(new Event("scroll"));
   }

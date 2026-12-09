@@ -210,9 +210,24 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
   const focusAtLaunch = focused && (pickerFocusOrigins.get(focused) ?? focused);
   const interactions = new AbortController();
   let movedFocus = false;
-  let scrollAtLaunch: number | undefined;
-  const keptListScroll = (list: HTMLUListElement) => scrollAtLaunch !== undefined &&
-    Math.abs(list.scrollTop - clampListScroll(list, scrollAtLaunch)) < 1;
+  let listScroll: { top: number; bottom: number } | undefined;
+  const readListScroll = (list: HTMLUListElement) => ({
+    top: list.scrollTop,
+    bottom: Math.max(0, list.scrollHeight - list.clientHeight),
+  });
+  const keptListScroll = (list: HTMLUListElement) => {
+    if (!listScroll) return false;
+    const next = readListScroll(list);
+    // A layout change can clamp the offset or keep a bottom-anchored list
+    // pinned to its new end. Both are automatic scroll adjustments.
+    const keptOffset = Math.abs(next.top - clampListScroll(list, listScroll.top)) < 1;
+    const keptBottom = next.bottom !== listScroll.bottom &&
+      Math.abs(listScroll.top - listScroll.bottom) < 1 &&
+      Math.abs(next.top - next.bottom) < 1;
+    if (!keptOffset && !keptBottom) return false;
+    listScroll = next;
+    return true;
+  };
   let scrolledList = false;
   let failed = false;
   if (command === "open_browser") {
@@ -234,7 +249,8 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
     cancelingLinkId = id;
   }
   updatePickerActions(id);
-  scrollAtLaunch = app.querySelector<HTMLUListElement>(".browsers")?.scrollTop;
+  const listAtLaunch = app.querySelector<HTMLUListElement>(".browsers");
+  if (listAtLaunch) listScroll = readListScroll(listAtLaunch);
   try {
     await invoke(command, { id, browserId: browser?.id });
     if (current?.id === id) closingLinkId = id;
