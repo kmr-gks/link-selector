@@ -95,6 +95,14 @@ impl ResizeTracking {
             was_presented: self.was_presented(),
         };
     }
+
+    fn restored_size(self, size: Dimensions) -> Self {
+        if self.was_presented() {
+            Self::Presented(size)
+        } else {
+            Self::Loading(size)
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -266,7 +274,7 @@ impl PendingLinks {
         }
         if matches!(link.resize, ResizeTracking::AwaitingNormalSize { .. }) {
             if let Some(size) = restored_size.filter(|size| size.is_valid()) {
-                link.resize = ResizeTracking::Presented(size);
+                link.resize = link.resize.restored_size(size);
             }
         }
         true
@@ -396,12 +404,8 @@ impl PendingLinks {
         };
         match link.resize {
             ResizeTracking::NotShown => false,
-            ResizeTracking::AwaitingNormalSize { was_presented } => {
-                link.resize = if was_presented {
-                    ResizeTracking::Presented(size)
-                } else {
-                    ResizeTracking::Loading(size)
-                };
+            ResizeTracking::AwaitingNormalSize { .. } => {
+                link.resize = link.resize.restored_size(size);
                 false
             }
             ResizeTracking::Loading(last) | ResizeTracking::Presented(last) => {
@@ -1214,6 +1218,35 @@ mod tests {
         links.set_presented(MAIN_WINDOW, 2, new_size);
         assert!(!links.record_resize(MAIN_WINDOW, new_size));
         assert!(!links.can_fit(MAIN_WINDOW, Some(2), false));
+        assert_eq!(links.get(MAIN_WINDOW).unwrap().preferred_size, None);
+    }
+
+    #[test]
+    fn deferred_status_growth_keeps_the_first_fit_eligible_after_restore() {
+        let mut links = PendingLinks::default();
+        let url = url("https://example.com/");
+        let old_size = Dimensions {
+            width: 460.0,
+            height: 640.0,
+        };
+        links.add([url.clone()], None);
+        links.set_presented(MAIN_WINDOW, 1, old_size);
+        links.finish(MAIN_WINDOW, 1).unwrap();
+        links.add([url], None);
+        links.track_restored_size(MAIN_WINDOW, 2);
+        assert_eq!(
+            links.fit_growth_mode(MAIN_WINDOW, 2, true, false),
+            Some(true)
+        );
+        links.defer_fit_growth(MAIN_WINDOW, 2, true, false);
+
+        assert!(links.take_deferred_fit_growth(MAIN_WINDOW, Some(old_size)));
+        assert!(!links.resume_initial_fit(MAIN_WINDOW, Some(old_size)));
+        assert!(!links.record_resize(MAIN_WINDOW, old_size));
+        assert_eq!(
+            links.fit_growth_mode(MAIN_WINDOW, 2, false, false),
+            Some(false)
+        );
         assert_eq!(links.get(MAIN_WINDOW).unwrap().preferred_size, None);
     }
 

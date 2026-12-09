@@ -224,7 +224,7 @@ fn fit_picker(
     let grow_only = grow_only.unwrap_or(false);
     let grow_if_presented = grow_if_presented.unwrap_or(false);
     let pending = window.state::<Mutex<PendingLinks>>();
-    let (preferred, mut grow_only) = if let Some(id) = id {
+    let (preferred, grow_only) = if let Some(id) = id {
         let pending = pending.lock().unwrap();
         let Some(grow_only) =
             pending.fit_growth_mode(window.label(), id, grow_only, grow_if_presented)
@@ -292,13 +292,11 @@ fn fit_picker(
     let area = monitor.work_area();
     let max_height = area.size.height.saturating_sub(frame_height);
     let scale = window.scale_factor()?;
-    if (grow_only || grow_if_presented)
-        && pending
+    if grow_only || grow_if_presented {
+        pending
             .lock()
             .unwrap()
-            .take_deferred_fit_growth(window.label(), Some(dimensions(inner, scale)))
-    {
-        grow_only = true;
+            .take_deferred_fit_growth(window.label(), Some(dimensions(inner, scale)));
     }
     let max_width = area.size.width.saturating_sub(frame_width);
     let measured_padding = viewport_height
