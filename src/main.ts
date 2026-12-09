@@ -30,7 +30,8 @@ interface FitOutcome {
 
 const isWindows = navigator.userAgent.includes("Windows");
 const app = document.querySelector<HTMLElement>("#app")!;
-const windowLabel = getCurrentWindow().label;
+const pickerWindow = getCurrentWindow();
+const windowLabel = pickerWindow.label;
 const isMainWindow = windowLabel === "main";
 let current: Picker | null = null;
 let requestNumber = 0;
@@ -672,6 +673,20 @@ function recoverDeferredSubscription(delay = 250) {
   });
 }
 
+async function refreshVisiblePicker(request: number, delay = 250) {
+  if (request !== requestNumber) return;
+  let visible: boolean;
+  try {
+    visible = await pickerWindow.isVisible();
+  } catch {
+    if (request === requestNumber) {
+      window.setTimeout(() => void refreshVisiblePicker(request, Math.min(delay * 2, 4000)), delay);
+    }
+    return;
+  }
+  if (visible && request === requestNumber) await refresh();
+}
+
 async function initializePicker(delay = 250) {
   if (listenersReady || initializing) return;
   window.clearTimeout(initializationTimeout);
@@ -691,7 +706,12 @@ async function initializePicker(delay = 250) {
   }
   listenersReady = true;
   if (isMainWindow) {
-    await refresh();
+    if (app.querySelector(".close-load-error")) {
+      // A title-bar close during failed registration could not reach our listener.
+      await refreshVisiblePicker(requestNumber);
+    } else {
+      await refresh();
+    }
   } else {
     await refreshInFlight;
     await (refreshInFlight ?? refresh());

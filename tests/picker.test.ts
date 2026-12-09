@@ -5,7 +5,8 @@ import { listenPickerEvent as listen } from "../src/picker-events";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("../src/picker-events", () => ({ listenPickerEvent: vi.fn() }));
-vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: "main" }) }));
+const isVisible = vi.hoisted(() => vi.fn<() => Promise<boolean>>());
+vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: "main", isVisible }) }));
 
 const request = vi.mocked(invoke);
 const link = {
@@ -623,6 +624,7 @@ describe("main picker initialization", () => {
   });
 
   it.each(["focus", "timer"])("recovers initial subscriptions through %s without a manual reload", async (trigger) => {
+    isVisible.mockResolvedValue(true);
     failEvent = queueChanged;
     failuresRemaining = 2;
     await import("../src/main");
@@ -639,7 +641,34 @@ describe("main picker initialization", () => {
     expect(request.mock.calls.filter(([command]) => command === "picker_state")).toEqual([["picker_state"]]);
   });
 
+  it.each([false, true])("defers candidate loading after an initialization error is hidden (reopen during visibility check: %s)", async (earlyReopen) => {
+    let resolveVisibility!: (visible: boolean) => void;
+    isVisible.mockImplementation(() => new Promise((resolve) => { resolveVisibility = resolve; }));
+    failEvent = queueChanged;
+    failuresRemaining = 2;
+    await import("../src/main");
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain("初期化できません"));
+    expect(subscriptions.has(queueChanged)).toBe(false);
+
+    // The title bar hides the main window before its event listener exists.
+    await vi.advanceTimersByTimeAsync(250);
+    expect(resolveVisibility).toBeDefined();
+    expect(request).not.toHaveBeenCalledWith("picker_state");
+    if (earlyReopen) subscriptions.get(queueChanged)!(null);
+    resolveVisibility(false);
+    await vi.advanceTimersByTimeAsync(4000);
+    if (!earlyReopen) {
+      expect(request).not.toHaveBeenCalledWith("picker_state");
+      expect(request).not.toHaveBeenCalledWith("picker_rendered", { id: link.id });
+      expect(request).not.toHaveBeenCalledWith("fit_picker", expect.anything());
+      subscriptions.get(queueChanged)!(null);
+    }
+    await vi.waitFor(() => expect(document.querySelector(".link-url")?.textContent).toBe(link.url));
+    expect(request.mock.calls.filter(([command]) => command === "picker_state")).toEqual([["picker_state"]]);
+  });
+
   it("recovers manually after a persistent failure while retaining the working subscription", async () => {
+    isVisible.mockResolvedValue(true);
     failEvent = queueChanged;
     failuresRemaining = Infinity;
     await import("../src/main");

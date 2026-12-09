@@ -34,6 +34,11 @@
             "core:event:allow-listen",
             "core:event:allow-unlisten"
           ]
+        },
+        {
+          "identifier": "main-picker-visibility",
+          "windows": ["main"],
+          "permissions": ["core:window:allow-is-visible"]
         }
       ]
     }
