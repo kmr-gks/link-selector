@@ -687,10 +687,12 @@ describe("main picker initialization", () => {
   it.each(["before subscription", "during candidate read"])("pauses initialization when closed %s", async (when) => {
     failEvent = queueChanged;
     failuresRemaining = 2;
-    isVisible.mockResolvedValue(true);
+    let visible = true;
+    isVisible.mockImplementation(async () => visible);
     let finishFirstRead: ((view: typeof link) => void) | undefined;
     let reads = 0;
     request.mockImplementation(async (command) => {
+      if (command === "close_picker_error") visible = false;
       if (command === "picker_state") {
         if (++reads === 1 && when === "during candidate read") {
           return new Promise<typeof link>((resolve) => { finishFirstRead = resolve; }) as never;
@@ -712,9 +714,34 @@ describe("main picker initialization", () => {
     expect(request).not.toHaveBeenCalledWith("picker_rendered", { id: link.id });
     expect(request).not.toHaveBeenCalledWith("fit_picker", expect.anything());
 
+    visible = true;
     subscriptions.get(queueChanged)!(null);
     await vi.advanceTimersByTimeAsync(0);
     expect(document.querySelector(".link-url")?.textContent).toBe(link.url);
+  });
+
+  it("reconciles a reopen that happens before the initialization subscription recovers", async () => {
+    let visible = true;
+    isVisible.mockImplementation(async () => visible);
+    failEvent = queueChanged;
+    failuresRemaining = 2;
+    request.mockImplementation(async (command) => {
+      if (command === "close_picker_error") visible = false;
+      if (command === "picker_state") return link as never;
+      return undefined as never;
+    });
+
+    await import("../src/main");
+    await vi.advanceTimersByTimeAsync(0);
+    document.querySelector<HTMLButtonElement>(".close-load-error")!.click();
+    expect(visible).toBe(false);
+    expect(subscriptions.has(queueChanged)).toBe(false);
+
+    visible = true;
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.querySelector(".link-url")?.textContent).toBe(link.url);
+    expect(request.mock.calls.filter(([command]) => command === "picker_state")).toEqual([["picker_state"]]);
   });
 
   it("recovers manually after a persistent failure while retaining the working subscription", async () => {

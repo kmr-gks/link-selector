@@ -38,6 +38,7 @@ let requestNumber = 0;
 let refreshTimeout: number | undefined;
 let refreshInFlight: Promise<void> | undefined;
 let refreshPaused = false;
+let pickerCloseInFlight: Promise<void> | undefined;
 let pendingListGrowthId: number | undefined;
 let pendingStatusGrowth: object | undefined;
 let listScrollCorrection: ListScrollCorrection | undefined;
@@ -99,12 +100,15 @@ function showLoadError(message: string, retry: () => Promise<void>, pauseRefresh
   const close = button("閉じる", "secondary close-load-error", () => {
     if (pauseRefreshOnClose) pausePickerRefresh();
     const dismissedRequest = requestNumber;
-    void invoke("close_picker_error").catch(() => {
+    const closing = invoke<void>("close_picker_error").catch(() => {
       if (pauseRefreshOnClose && refreshPaused && requestNumber === dismissedRequest) {
         refreshPaused = false;
         void retry();
       }
+    }).finally(() => {
+      if (pickerCloseInFlight === closing) pickerCloseInFlight = undefined;
     });
+    pickerCloseInFlight = closing;
   });
   const actions = element("div", "actions");
   actions.append(reload, close);
@@ -674,7 +678,10 @@ function recoverDeferredSubscription(delay = 250) {
 }
 
 async function refreshVisiblePicker(request: number, delay = 250) {
-  if (refreshPaused || request !== requestNumber) return;
+  // A reopen event can be missed before registration. Sample visibility after
+  // the pending close settles, and ignore the sample if another event intervenes.
+  if (pickerCloseInFlight) await pickerCloseInFlight;
+  if (request !== requestNumber) return;
   waitingForPickerVisibility = true;
   let visible: boolean;
   try {
@@ -687,6 +694,7 @@ async function refreshVisiblePicker(request: number, delay = 250) {
   }
   if (visible && request === requestNumber) {
     waitingForPickerVisibility = false;
+    refreshPaused = false;
     await refresh();
   }
 }
@@ -738,6 +746,6 @@ if (isMainWindow) {
 
 window.addEventListener("focus", () => {
   if (!listenersReady) void initializePicker();
-  else if (waitingForPickerVisibility && !refreshPaused) void retryPickerInitialization();
+  else if (waitingForPickerVisibility) void retryPickerInitialization();
 });
 void initializePicker();
