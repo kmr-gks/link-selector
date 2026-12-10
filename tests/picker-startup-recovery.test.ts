@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listenPickerEvent } from "../src/picker-events";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("../src/picker-events", () => ({ listenPickerEvent: vi.fn() }));
-vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: "main" }) }));
+vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: "main", isVisible: async () => true }) }));
 
 it("recovers the first visible link after two short-lived IPC failures", async () => {
   document.body.innerHTML = '<main id="app"></main>';

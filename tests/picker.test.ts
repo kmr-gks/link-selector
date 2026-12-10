@@ -5,7 +5,7 @@ import { listenPickerEvent as listen } from "../src/picker-events";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("../src/picker-events", () => ({ listenPickerEvent: vi.fn() }));
-const isVisible = vi.hoisted(() => vi.fn<() => Promise<boolean>>());
+const isVisible = vi.hoisted(() => vi.fn<() => Promise<boolean>>().mockResolvedValue(true));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: "main", isVisible }) }));
 
 const request = vi.mocked(invoke);
@@ -509,6 +509,7 @@ describe("main picker initialization", () => {
     vi.resetModules();
     document.body.innerHTML = '<main id="app"></main>';
     subscriptions.clear();
+    isVisible.mockReset().mockResolvedValue(true);
     subscribe.mockReset();
     subscribe.mockImplementation(async (event, handler) => {
       if (event === failEvent && failuresRemaining > 0) {
@@ -528,6 +529,35 @@ describe("main picker initialization", () => {
   afterEach(() => {
     vi.clearAllTimers();
     vi.useRealTimers();
+  });
+
+  it("waits to load the first snapshot when the title bar closes during registration", async () => {
+    let visible = true;
+    isVisible.mockImplementation(async () => visible);
+    let finishRegistration!: () => void;
+    const registration = new Promise<void>((resolve) => { finishRegistration = resolve; });
+    const subscribeNormally = subscribe.getMockImplementation()!;
+    subscribe.mockImplementation(async (event, handler) => {
+      if (event === queueChanged) await registration;
+      return subscribeNormally(event, handler);
+    });
+
+    await import("../src/main");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(subscriptions.has(queueChanged)).toBe(false);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    visible = false;
+    finishRegistration();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(request).not.toHaveBeenCalledWith("picker_state");
+    expect(request).not.toHaveBeenCalledWith("picker_rendered", { id: link.id });
+    expect(request).not.toHaveBeenCalledWith("fit_picker", expect.anything());
+
+    visible = true;
+    subscriptions.get(queueChanged)!(null);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.querySelector(".link-url")?.textContent).toBe(link.url);
+    expect(request.mock.calls.filter(([command]) => command === "picker_state")).toEqual([["picker_state"]]);
   });
 
   it.each([queueChanged, pickerDeferred])("retries a transient failure in %s", async (event) => {

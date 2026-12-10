@@ -785,12 +785,8 @@ async function initializePicker(delay = 250) {
   }
   listenersReady = true;
   if (isMainWindow) {
-    if (app.querySelector(".close-load-error")) {
-      // A title-bar close during failed registration could not reach our listener.
-      await refreshVisiblePicker(requestNumber);
-    } else {
-      await refresh();
-    }
+    // The title bar may have hidden the picker before registration completed.
+    await refreshVisiblePicker(requestNumber);
   } else {
     await refreshInFlight;
     await (refreshInFlight ?? refresh());

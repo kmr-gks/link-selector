@@ -5,7 +5,7 @@ import { listenPickerEvent } from "../src/picker-events";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("../src/picker-events", () => ({ listenPickerEvent: vi.fn() }));
-vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: "main" }) }));
+vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: "main", isVisible: async () => true }) }));
 
 it("retries a failed status grow when the same picker is reopened with a renamed browser", async () => {
   document.body.innerHTML = '<main id="app"></main>';
