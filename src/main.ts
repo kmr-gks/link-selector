@@ -231,14 +231,17 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
 
     // A resize can clamp the offset or keep the list pinned to its end,
     // even if the integer scroll range did not change.
-    const layoutChanged = next.bottom !== previous.bottom ||
-      next.bounds.top !== previous.bounds.top ||
-      next.bounds.width !== previous.bounds.width ||
+    const scrollRangeChanged = next.bottom !== previous.bottom ||
       next.bounds.height !== previous.bounds.height;
+    const layoutChanged = scrollRangeChanged ||
+      next.bounds.top !== previous.bounds.top ||
+      next.bounds.width !== previous.bounds.width;
     const clampedTop = Math.min(previous.top, next.bottom);
     const clamped = Math.abs(next.top - clampedTop) < 1;
-    // The integer measurements can place an actual end offset one pixel away.
-    const keptBottom = Math.abs(previous.top - previous.bottom) <= 1 &&
+    // Rounded end offsets can differ from the real end by one pixel. Use
+    // that tolerance for anchoring only when the vertical range can change.
+    const keptBottom = scrollRangeChanged &&
+      Math.abs(previous.top - previous.bottom) <= 1 &&
       Math.abs(next.top - next.bottom) <= 1;
     if (!layoutChanged || (!clamped && !keptBottom)) {
       manualScrollOffset += movement;

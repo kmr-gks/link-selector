@@ -14,7 +14,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "shortcut from copy during redraw", "shortcut from copy after reactivation", "shortcut from copy deliberately refocused", "shortcut from copy during inactive redraw", "manual scroll", "fractional scroll", "scroll and return", "wheel without scrolling", "automatic clamp", "resize rounding without scrolling", "resize clamp with same rounded maximum", "bottom anchoring after a rounded clamp", "fractional scroll across width change", "fractional scroll across width change with rounded limit", "fractional scroll across width change with reversal", "fractional scroll before resize", "clamp before waiting notice", "bottom anchoring after waiting notice", "wheel to new bottom after waiting notice"])("handles a failed launch after %s", async (scenario) => {
+it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "shortcut from copy during redraw", "shortcut from copy after reactivation", "shortcut from copy deliberately refocused", "shortcut from copy during inactive redraw", "manual scroll", "fractional scroll", "scroll and return", "wheel without scrolling", "automatic clamp", "resize rounding without scrolling", "resize clamp with same rounded maximum", "bottom anchoring after a rounded clamp", "fractional scroll across width change", "fractional scroll across width change with rounded limit", "fractional scroll across width change with reversal", "wheel away from bottom during width change", "fractional scroll before resize", "clamp before waiting notice", "bottom anchoring after waiting notice", "wheel to new bottom after waiting notice"])("handles a failed launch after %s", async (scenario) => {
   document.body.innerHTML = '<main id="app"></main>';
   let failLaunch!: (error: Error) => void;
   let updateCandidates!: () => void;
@@ -50,6 +50,7 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
   const resizeBetweenScrolls = scenario.startsWith("fractional scroll across width change");
   const roundedLimit = scenario.endsWith("with rounded limit");
   const reverseDirection = scenario.endsWith("with reversal");
+  const wheelAwayDuringResize = scenario === "wheel away from bottom during width change";
   let listWidth = 360;
   let fractionalHeight = 0;
   if (resizeClamp) {
@@ -63,7 +64,11 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
     list.scrollTop = 140.8;
     vi.spyOn(list, "scrollHeight", "get").mockReturnValue(315);
   }
-  if (resizeClamp || resizeBetweenScrolls || roundedClampThenAnchor) {
+  if (wheelAwayDuringResize) {
+    listHeight = 49;
+    list.scrollTop = 350;
+  }
+  if (resizeClamp || resizeBetweenScrolls || roundedClampThenAnchor || wheelAwayDuringResize) {
     vi.spyOn(list, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, listWidth, listHeight + fractionalHeight));
   }
   if (scenario === "resize rounding without scrolling" || scenario === "fractional scroll before resize" || resizeClamp || resizeBetweenScrolls || roundedClampThenAnchor) {
@@ -166,6 +171,17 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
       list.dispatchEvent(new Event("scroll"));
     }
   }
+  if (wheelAwayDuringResize) {
+    // At 150% scale, a height change can leave scrollTop one pixel beyond
+    // the rounded maximum. The next wheel movement and width change can
+    // both be visible by the time Chromium dispatches the wheel event.
+    listHeight = 51;
+    list.dispatchEvent(new Event("scroll"));
+    listWidth += 1;
+    list.scrollTop = 348;
+    list.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -2 }));
+    list.dispatchEvent(new Event("scroll"));
+  }
   if (scenario === "fractional scroll before resize") {
     expect(notifyListResize).toBeDefined();
     // At 125% scaling the real offset may exceed the integer maximum.
@@ -222,6 +238,10 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
   } else if (scenario === "fractional scroll before resize" || resizeBetweenScrolls) {
     expect(document.activeElement).toBe(document.body);
     expect(list.scrollTop).toBeCloseTo(resizeBetweenScrolls ? (roundedLimit ? 301 - 4 / 3 : 299) : 299.2);
+    expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "open_browser")).toHaveLength(1);
+  } else if (wheelAwayDuringResize) {
+    expect(document.activeElement).toBe(document.body);
+    expect(list.scrollTop).toBe(348);
     expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "open_browser")).toHaveLength(1);
   } else if (scenario === "wheel to new bottom after waiting notice") {
     expect(document.activeElement).toBe(document.body);
