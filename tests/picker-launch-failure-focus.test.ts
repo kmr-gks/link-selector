@@ -14,7 +14,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "shortcut from copy during redraw", "shortcut from copy after reactivation", "shortcut from copy deliberately refocused", "shortcut from copy during inactive redraw", "manual scroll", "fractional scroll", "scroll and return", "wheel without scrolling", "automatic clamp", "resize rounding without scrolling", "resize clamp with same rounded maximum", "fractional scroll across width change", "fractional scroll across width change with rounded limit", "fractional scroll across width change with reversal", "fractional scroll before resize", "clamp before waiting notice", "bottom anchoring after waiting notice", "wheel to new bottom after waiting notice"])("handles a failed launch after %s", async (scenario) => {
+it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "shortcut from copy during redraw", "shortcut from copy after reactivation", "shortcut from copy deliberately refocused", "shortcut from copy during inactive redraw", "manual scroll", "fractional scroll", "scroll and return", "wheel without scrolling", "automatic clamp", "resize rounding without scrolling", "resize clamp with same rounded maximum", "bottom anchoring after a rounded clamp", "fractional scroll across width change", "fractional scroll across width change with rounded limit", "fractional scroll across width change with reversal", "fractional scroll before resize", "clamp before waiting notice", "bottom anchoring after waiting notice", "wheel to new bottom after waiting notice"])("handles a failed launch after %s", async (scenario) => {
   document.body.innerHTML = '<main id="app"></main>';
   let failLaunch!: (error: Error) => void;
   let updateCandidates!: () => void;
@@ -46,21 +46,28 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
   if (scenario === "automatic clamp") list.scrollTop = 236;
   let notifyListResize: (() => void) | undefined;
   const resizeClamp = scenario === "resize clamp with same rounded maximum";
+  const roundedClampThenAnchor = scenario === "bottom anchoring after a rounded clamp";
   const resizeBetweenScrolls = scenario.startsWith("fractional scroll across width change");
   const roundedLimit = scenario.endsWith("with rounded limit");
   const reverseDirection = scenario.endsWith("with reversal");
   let listWidth = 360;
+  let fractionalHeight = 0;
   if (resizeClamp) {
     listHeight = 116;
     list.scrollTop = 353.142857;
     vi.spyOn(list, "scrollHeight", "get").mockReturnValue(468);
   }
   if (resizeBetweenScrolls) list.scrollTop = roundedLimit ? 301 : reverseDirection ? 299.5 : 300;
-  if (resizeClamp || resizeBetweenScrolls) {
-    vi.spyOn(list, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, listWidth, listHeight));
+  if (roundedClampThenAnchor) {
+    listHeight = 174;
+    list.scrollTop = 140.8;
+    vi.spyOn(list, "scrollHeight", "get").mockReturnValue(315);
   }
-  if (scenario === "resize rounding without scrolling" || scenario === "fractional scroll before resize" || resizeClamp || resizeBetweenScrolls) {
-    if (!resizeClamp && !resizeBetweenScrolls) {
+  if (resizeClamp || resizeBetweenScrolls || roundedClampThenAnchor) {
+    vi.spyOn(list, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, listWidth, listHeight + fractionalHeight));
+  }
+  if (scenario === "resize rounding without scrolling" || scenario === "fractional scroll before resize" || resizeClamp || resizeBetweenScrolls || roundedClampThenAnchor) {
+    if (!resizeClamp && !resizeBetweenScrolls && !roundedClampThenAnchor) {
       listHeight = scenario === "fractional scroll before resize" ? 100 : 49;
       list.scrollTop = scenario === "fractional scroll before resize" ? 300.8 : 350;
     }
@@ -132,6 +139,16 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
     // scrollHeight minus clientHeight still reports 352.
     listWidth = 368;
     list.scrollTop = 352;
+    list.dispatchEvent(new Event("scroll"));
+    notifyListResize?.();
+  }
+  if (roundedClampThenAnchor) {
+    expect(notifyListResize).toBeDefined();
+    fractionalHeight = 0.8;
+    list.scrollTop = 140;
+    list.dispatchEvent(new Event("scroll"));
+    listHeight = 148;
+    list.scrollTop = 166.4;
     list.dispatchEvent(new Event("scroll"));
     notifyListResize?.();
   }

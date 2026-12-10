@@ -237,8 +237,9 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
       next.bounds.height !== previous.bounds.height;
     const clampedTop = Math.min(previous.top, next.bottom);
     const clamped = Math.abs(next.top - clampedTop) < 1;
-    const keptBottom = Math.abs(previous.top - previous.bottom) < 1 &&
-      Math.abs(next.top - next.bottom) < 1;
+    // The integer measurements can place an actual end offset one pixel away.
+    const keptBottom = Math.abs(previous.top - previous.bottom) <= 1 &&
+      Math.abs(next.top - next.bottom) <= 1;
     if (!layoutChanged || (!clamped && !keptBottom)) {
       manualScrollOffset += movement;
       lowestManualOffset = Math.min(lowestManualOffset, manualScrollOffset);
