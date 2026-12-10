@@ -560,6 +560,51 @@ describe("main picker initialization", () => {
     expect(request.mock.calls.filter(([command]) => command === "picker_state")).toEqual([["picker_state"]]);
   });
 
+  it.each(["automatic retry", "manual reload"])("shows a visibility error before %s", async (trigger) => {
+    isVisible.mockRejectedValueOnce(new Error("visibility unavailable"));
+    await import("../src/main");
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe("選択画面を初期化できませんでした。");
+    const reload = document.querySelector<HTMLButtonElement>("button.primary")!;
+    expect(reload.textContent).toBe("再読み込み");
+    expect(request).not.toHaveBeenCalledWith("picker_state");
+    expect(isVisible).toHaveBeenCalledTimes(1);
+
+    if (trigger === "manual reload") reload.click();
+    await vi.advanceTimersByTimeAsync(trigger === "manual reload" ? 0 : 250);
+    expect(document.querySelector(".link-url")?.textContent).toBe(link.url);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(isVisible).toHaveBeenCalledTimes(2);
+    expect(request.mock.calls.filter(([command]) => command === "picker_state")).toEqual([["picker_state"]]);
+  });
+
+  it.each(["close button", "title bar"])("pauses visibility retries when closed through the %s", async (control) => {
+    isVisible.mockRejectedValueOnce(new Error("visibility unavailable"));
+    await import("../src/main");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(isVisible).toHaveBeenCalledTimes(1);
+
+    if (control === "close button") {
+      const close = document.querySelector<HTMLButtonElement>(".close-load-error");
+      expect(close).not.toBeNull();
+      close!.click();
+      expect(request).toHaveBeenCalledWith("close_picker_error");
+    } else {
+      subscriptions.get(queueChanged)!("hidden");
+    }
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(isVisible).toHaveBeenCalledTimes(1);
+    expect(request).not.toHaveBeenCalledWith("picker_state");
+    expect(request).not.toHaveBeenCalledWith("picker_rendered", { id: link.id });
+
+    subscriptions.get(queueChanged)!(null);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.querySelector(".link-url")?.textContent).toBe(link.url);
+    expect(request.mock.calls.filter(([command]) => command === "picker_state")).toEqual([["picker_state"]]);
+  });
+
   it.each([queueChanged, pickerDeferred])("retries a transient failure in %s", async (event) => {
     failEvent = event;
     failuresRemaining = 1;

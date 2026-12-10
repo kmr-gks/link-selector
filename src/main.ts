@@ -740,6 +740,12 @@ function recoverDeferredSubscription(delay = 250) {
   });
 }
 
+function showPickerInitializationError() {
+  if (isMainWindow && !current && !app.querySelector(".close-load-error")) {
+    showLoadError("選択画面を初期化できませんでした。", retryPickerInitialization, true);
+  }
+}
+
 async function refreshVisiblePicker(request: number, delay = 250) {
   // A reopen event can be missed before registration. Sample visibility after
   // the pending close settles, and ignore the sample if another event intervenes.
@@ -751,6 +757,7 @@ async function refreshVisiblePicker(request: number, delay = 250) {
     visible = await pickerWindow.isVisible();
   } catch {
     if (request === requestNumber) {
+      showPickerInitializationError();
       window.setTimeout(() => void refreshVisiblePicker(request, Math.min(delay * 2, 4000)), delay);
     }
     return;
@@ -773,9 +780,7 @@ async function initializePicker(delay = 250) {
   try {
     await subscribeToPickerChanges();
   } catch {
-    if (isMainWindow && !app.querySelector(".close-load-error")) {
-      showLoadError("選択画面を初期化できませんでした。", retryPickerInitialization, true);
-    }
+    showPickerInitializationError();
     initializationTimeout = window.setTimeout(() => {
       void initializePicker(Math.min(delay * 2, 4000));
     }, delay);
