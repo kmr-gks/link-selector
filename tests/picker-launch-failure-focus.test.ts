@@ -14,7 +14,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "shortcut from copy during redraw", "shortcut from copy after reactivation", "shortcut from copy deliberately refocused", "shortcut from copy during inactive redraw", "manual scroll", "fractional scroll", "scroll and return", "wheel without scrolling", "automatic clamp", "resize rounding without scrolling", "fractional scroll before resize", "clamp before waiting notice", "bottom anchoring after waiting notice", "wheel to new bottom after waiting notice"])("handles a failed launch after %s", async (scenario) => {
+it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "shortcut from copy during redraw", "shortcut from copy after reactivation", "shortcut from copy deliberately refocused", "shortcut from copy during inactive redraw", "manual scroll", "fractional scroll", "scroll and return", "wheel without scrolling", "automatic clamp", "resize rounding without scrolling", "resize clamp with same rounded maximum", "fractional scroll before resize", "clamp before waiting notice", "bottom anchoring after waiting notice", "wheel to new bottom after waiting notice"])("handles a failed launch after %s", async (scenario) => {
   document.body.innerHTML = '<main id="app"></main>';
   let failLaunch!: (error: Error) => void;
   let updateCandidates!: () => void;
@@ -45,9 +45,19 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
   vi.spyOn(list, "clientHeight", "get").mockImplementation(() => listHeight);
   if (scenario === "automatic clamp") list.scrollTop = 236;
   let notifyListResize: (() => void) | undefined;
-  if (scenario === "resize rounding without scrolling" || scenario === "fractional scroll before resize") {
-    listHeight = scenario === "fractional scroll before resize" ? 100 : 49;
-    list.scrollTop = scenario === "fractional scroll before resize" ? 300.8 : 350;
+  const resizeClamp = scenario === "resize clamp with same rounded maximum";
+  let listWidth = 360;
+  if (resizeClamp) {
+    listHeight = 116;
+    list.scrollTop = 353.142857;
+    vi.spyOn(list, "scrollHeight", "get").mockReturnValue(468);
+    vi.spyOn(list, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, listWidth, listHeight));
+  }
+  if (scenario === "resize rounding without scrolling" || scenario === "fractional scroll before resize" || resizeClamp) {
+    if (!resizeClamp) {
+      listHeight = scenario === "fractional scroll before resize" ? 100 : 49;
+      list.scrollTop = scenario === "fractional scroll before resize" ? 300.8 : 350;
+    }
     vi.stubGlobal("ResizeObserver", class {
       constructor(callback: () => void) {
         notifyListResize = callback;
@@ -109,6 +119,15 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
     listHeight = 49;
     notifyListResize?.();
     expect(list.scrollTop).toBe(350);
+  }
+  if (resizeClamp) {
+    expect(notifyListResize).toBeDefined();
+    // At 175% scaling the resize can clamp the offset while the integer
+    // scrollHeight minus clientHeight still reports 352.
+    listWidth = 368;
+    list.scrollTop = 352;
+    list.dispatchEvent(new Event("scroll"));
+    notifyListResize?.();
   }
   if (scenario === "fractional scroll before resize") {
     expect(notifyListResize).toBeDefined();

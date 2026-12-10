@@ -212,20 +212,24 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
   const interactions = new AbortController();
   let movedFocus = false;
   let leftLaunchFocus = false;
-  let listScroll: { top: number; bottom: number } | undefined;
   const readListScroll = (list: HTMLUListElement) => ({
     top: list.scrollTop,
     bottom: Math.max(0, list.scrollHeight - list.clientHeight),
+    bounds: list.getBoundingClientRect(),
   });
+  let listScroll: ReturnType<typeof readListScroll> | undefined;
   const keptListScroll = (list: HTMLUListElement) => {
     if (!listScroll) return false;
     const next = readListScroll(list);
-    // With stable bounds, compare against the actual saved offset so
-    // rounding cannot absorb part of a manual scroll.
-    if (next.bottom === listScroll.bottom) return Math.abs(next.top - listScroll.top) < 1;
+    // Layout can change even when the integer scroll range stays the same.
+    const layoutChanged = next.bottom !== listScroll.bottom ||
+      next.bounds.top !== listScroll.bounds.top ||
+      next.bounds.width !== listScroll.bounds.width ||
+      next.bounds.height !== listScroll.bounds.height;
+    if (!layoutChanged) return Math.abs(next.top - listScroll.top) < 1;
     // The integer scroll bounds may change before the reported offset moves.
     if (next.top === listScroll.top) {
-      listScroll.bottom = next.bottom;
+      listScroll = next;
       return true;
     }
     // A layout change can clamp the offset or keep a bottom-anchored list
@@ -235,7 +239,7 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
     const keptBottom = Math.abs(listScroll.top - listScroll.bottom) < 1 &&
       Math.abs(next.top - next.bottom) < 1;
     if (!keptOffset && !keptBottom) return false;
-    listScroll = { top: keptBottom ? next.top : clampedTop, bottom: next.bottom };
+    listScroll = { ...next, top: keptBottom ? next.top : clampedTop };
     return true;
   };
   let scrolledList = false;
