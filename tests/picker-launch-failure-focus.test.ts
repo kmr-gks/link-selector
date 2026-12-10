@@ -11,9 +11,10 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.clearAllMocks();
   vi.resetModules();
+  vi.unstubAllGlobals();
 });
 
-it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "shortcut from copy during redraw", "shortcut from copy after reactivation", "shortcut from copy deliberately refocused", "shortcut from copy during inactive redraw", "manual scroll", "fractional scroll", "scroll and return", "wheel without scrolling", "automatic clamp", "clamp before waiting notice", "bottom anchoring after waiting notice", "wheel to new bottom after waiting notice"])("handles a failed launch after %s", async (scenario) => {
+it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "shortcut from copy during redraw", "shortcut from copy after reactivation", "shortcut from copy deliberately refocused", "shortcut from copy during inactive redraw", "manual scroll", "fractional scroll", "scroll and return", "wheel without scrolling", "automatic clamp", "resize rounding without scrolling", "clamp before waiting notice", "bottom anchoring after waiting notice", "wheel to new bottom after waiting notice"])("handles a failed launch after %s", async (scenario) => {
   document.body.innerHTML = '<main id="app"></main>';
   let failLaunch!: (error: Error) => void;
   let updateCandidates!: () => void;
@@ -43,6 +44,18 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
   vi.spyOn(list, "scrollHeight", "get").mockReturnValue(400);
   vi.spyOn(list, "clientHeight", "get").mockImplementation(() => listHeight);
   if (scenario === "automatic clamp") list.scrollTop = 236;
+  let notifyListResize: (() => void) | undefined;
+  if (scenario === "resize rounding without scrolling") {
+    listHeight = 49;
+    list.scrollTop = 350;
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) {
+        notifyListResize = callback;
+      }
+      observe() {}
+      disconnect() {}
+    });
+  }
   const waitingNotice = scenario.endsWith("waiting notice");
   if (waitingNotice) {
     let offset = 280;
@@ -86,6 +99,16 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
     listHeight = 400;
     list.scrollTop = 0;
     list.dispatchEvent(new Event("scroll"));
+  }
+  if (scenario === "resize rounding without scrolling") {
+    // The measured maximum changes from 351 to 349 and back. The WebView
+    // still reports scrollTop=350 throughout and dispatches no scroll event.
+    expect(notifyListResize).toBeDefined();
+    listHeight = 51;
+    notifyListResize?.();
+    listHeight = 49;
+    notifyListResize?.();
+    expect(list.scrollTop).toBe(350);
   }
   if (waitingNotice) {
     // Progress frees height and clamps the offset. A waiting notice then

@@ -220,6 +220,11 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
   const keptListScroll = (list: HTMLUListElement) => {
     if (!listScroll) return false;
     const next = readListScroll(list);
+    // The integer scroll bounds may change before the reported offset moves.
+    if (next.top === listScroll.top) {
+      listScroll.bottom = next.bottom;
+      return true;
+    }
     // A layout change can clamp the offset or keep a bottom-anchored list
     // pinned to its new end. Both are automatic scroll adjustments.
     const clampedTop = Math.min(listScroll.top, next.bottom);
@@ -229,7 +234,9 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
       Math.abs(listScroll.top - listScroll.bottom) < 1 &&
       Math.abs(next.top - next.bottom) < 1;
     if (!keptOffset && !keptBottom) return false;
-    if (boundsChanged) listScroll = { top: keptBottom ? next.top : clampedTop, bottom: next.bottom };
+    if (boundsChanged || clampedTop !== listScroll.top) {
+      listScroll = { top: keptBottom ? next.top : clampedTop, bottom: next.bottom };
+    }
     return true;
   };
   let scrolledList = false;
