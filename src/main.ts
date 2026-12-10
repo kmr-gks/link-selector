@@ -218,29 +218,27 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
     bounds: list.getBoundingClientRect(),
   });
   let listScroll: ReturnType<typeof readListScroll> | undefined;
+  let manualScrollOffset = 0;
   const keptListScroll = (list: HTMLUListElement) => {
     if (!listScroll) return false;
+    const previous = listScroll;
     const next = readListScroll(list);
-    // Layout can change even when the integer scroll range stays the same.
-    const layoutChanged = next.bottom !== listScroll.bottom ||
-      next.bounds.top !== listScroll.bounds.top ||
-      next.bounds.width !== listScroll.bounds.width ||
-      next.bounds.height !== listScroll.bounds.height;
-    if (!layoutChanged) return Math.abs(next.top - listScroll.top) < 1;
-    // The integer scroll bounds may change before the reported offset moves.
-    if (next.top === listScroll.top) {
-      listScroll = next;
-      return true;
-    }
-    // A layout change can clamp the offset or keep a bottom-anchored list
-    // pinned to its new end. Both are automatic scroll adjustments.
-    const clampedTop = Math.min(listScroll.top, next.bottom);
-    const keptOffset = Math.abs(next.top - clampedTop) < 1;
-    const keptBottom = Math.abs(listScroll.top - listScroll.bottom) < 1 &&
+    listScroll = next;
+    const movement = next.top - previous.top;
+    if (movement === 0) return Math.abs(manualScrollOffset) < 1;
+
+    // A resize can clamp the offset or keep the list pinned to its end,
+    // even if the integer scroll range did not change.
+    const layoutChanged = next.bottom !== previous.bottom ||
+      next.bounds.top !== previous.bounds.top ||
+      next.bounds.width !== previous.bounds.width ||
+      next.bounds.height !== previous.bounds.height;
+    const clampedTop = Math.min(previous.top, next.bottom);
+    const clamped = Math.abs(next.top - clampedTop) < 1;
+    const keptBottom = Math.abs(previous.top - previous.bottom) < 1 &&
       Math.abs(next.top - next.bottom) < 1;
-    if (!keptOffset && !keptBottom) return false;
-    listScroll = { ...next, top: keptBottom ? next.top : clampedTop };
-    return true;
+    if (!layoutChanged || (!clamped && !keptBottom)) manualScrollOffset += movement;
+    return Math.abs(manualScrollOffset) < 1;
   };
   let scrolledList = false;
   let listResizeObserver: ResizeObserver | undefined;
