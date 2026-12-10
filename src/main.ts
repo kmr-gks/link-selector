@@ -219,13 +219,15 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
   });
   let listScroll: ReturnType<typeof readListScroll> | undefined;
   let manualScrollOffset = 0;
+  let lowestManualOffset = 0;
+  let highestManualOffset = 0;
   const keptListScroll = (list: HTMLUListElement) => {
     if (!listScroll) return false;
     const previous = listScroll;
     const next = readListScroll(list);
     listScroll = next;
     const movement = next.top - previous.top;
-    if (movement === 0) return Math.abs(manualScrollOffset) < 1;
+    if (movement === 0) return true;
 
     // A resize can clamp the offset or keep the list pinned to its end,
     // even if the integer scroll range did not change.
@@ -237,8 +239,12 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
     const clamped = Math.abs(next.top - clampedTop) < 1;
     const keptBottom = Math.abs(previous.top - previous.bottom) < 1 &&
       Math.abs(next.top - next.bottom) < 1;
-    if (!layoutChanged || (!clamped && !keptBottom)) manualScrollOffset += movement;
-    return Math.abs(manualScrollOffset) < 1;
+    if (!layoutChanged || (!clamped && !keptBottom)) {
+      manualScrollOffset += movement;
+      lowestManualOffset = Math.min(lowestManualOffset, manualScrollOffset);
+      highestManualOffset = Math.max(highestManualOffset, manualScrollOffset);
+    }
+    return highestManualOffset - lowestManualOffset < 1;
   };
   let scrolledList = false;
   let listResizeObserver: ResizeObserver | undefined;

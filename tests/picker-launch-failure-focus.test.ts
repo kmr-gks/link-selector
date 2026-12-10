@@ -14,7 +14,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "shortcut from copy during redraw", "shortcut from copy after reactivation", "shortcut from copy deliberately refocused", "shortcut from copy during inactive redraw", "manual scroll", "fractional scroll", "scroll and return", "wheel without scrolling", "automatic clamp", "resize rounding without scrolling", "resize clamp with same rounded maximum", "fractional scroll across width change", "fractional scroll across width change with rounded limit", "fractional scroll before resize", "clamp before waiting notice", "bottom anchoring after waiting notice", "wheel to new bottom after waiting notice"])("handles a failed launch after %s", async (scenario) => {
+it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "shortcut from copy during redraw", "shortcut from copy after reactivation", "shortcut from copy deliberately refocused", "shortcut from copy during inactive redraw", "manual scroll", "fractional scroll", "scroll and return", "wheel without scrolling", "automatic clamp", "resize rounding without scrolling", "resize clamp with same rounded maximum", "fractional scroll across width change", "fractional scroll across width change with rounded limit", "fractional scroll across width change with reversal", "fractional scroll before resize", "clamp before waiting notice", "bottom anchoring after waiting notice", "wheel to new bottom after waiting notice"])("handles a failed launch after %s", async (scenario) => {
   document.body.innerHTML = '<main id="app"></main>';
   let failLaunch!: (error: Error) => void;
   let updateCandidates!: () => void;
@@ -48,13 +48,14 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
   const resizeClamp = scenario === "resize clamp with same rounded maximum";
   const resizeBetweenScrolls = scenario.startsWith("fractional scroll across width change");
   const roundedLimit = scenario.endsWith("with rounded limit");
+  const reverseDirection = scenario.endsWith("with reversal");
   let listWidth = 360;
   if (resizeClamp) {
     listHeight = 116;
     list.scrollTop = 353.142857;
     vi.spyOn(list, "scrollHeight", "get").mockReturnValue(468);
   }
-  if (resizeBetweenScrolls) list.scrollTop = roundedLimit ? 301 : 300;
+  if (resizeBetweenScrolls) list.scrollTop = roundedLimit ? 301 : reverseDirection ? 299.5 : 300;
   if (resizeClamp || resizeBetweenScrolls) {
     vi.spyOn(list, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, listWidth, listHeight));
   }
@@ -142,8 +143,9 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
         listWidth += 1;
         notifyListResize?.();
       }
-      list.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -step }));
-      list.scrollTop -= step;
+      const movement = reverseDirection ? (input === 0 ? 0.5 : -1) : -step;
+      list.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: movement }));
+      list.scrollTop += movement;
       list.dispatchEvent(new Event("scroll"));
     }
   }
