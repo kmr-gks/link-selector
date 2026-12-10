@@ -14,7 +14,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "shortcut from copy during redraw", "shortcut from copy after reactivation", "shortcut from copy deliberately refocused", "shortcut from copy during inactive redraw", "manual scroll", "fractional scroll", "scroll and return", "wheel without scrolling", "automatic clamp", "resize rounding without scrolling", "clamp before waiting notice", "bottom anchoring after waiting notice", "wheel to new bottom after waiting notice"])("handles a failed launch after %s", async (scenario) => {
+it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "shortcut from copy during redraw", "shortcut from copy after reactivation", "shortcut from copy deliberately refocused", "shortcut from copy during inactive redraw", "manual scroll", "fractional scroll", "scroll and return", "wheel without scrolling", "automatic clamp", "resize rounding without scrolling", "fractional scroll before resize", "clamp before waiting notice", "bottom anchoring after waiting notice", "wheel to new bottom after waiting notice"])("handles a failed launch after %s", async (scenario) => {
   document.body.innerHTML = '<main id="app"></main>';
   let failLaunch!: (error: Error) => void;
   let updateCandidates!: () => void;
@@ -45,9 +45,9 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
   vi.spyOn(list, "clientHeight", "get").mockImplementation(() => listHeight);
   if (scenario === "automatic clamp") list.scrollTop = 236;
   let notifyListResize: (() => void) | undefined;
-  if (scenario === "resize rounding without scrolling") {
-    listHeight = 49;
-    list.scrollTop = 350;
+  if (scenario === "resize rounding without scrolling" || scenario === "fractional scroll before resize") {
+    listHeight = scenario === "fractional scroll before resize" ? 100 : 49;
+    list.scrollTop = scenario === "fractional scroll before resize" ? 300.8 : 350;
     vi.stubGlobal("ResizeObserver", class {
       constructor(callback: () => void) {
         notifyListResize = callback;
@@ -110,6 +110,15 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
     notifyListResize?.();
     expect(list.scrollTop).toBe(350);
   }
+  if (scenario === "fractional scroll before resize") {
+    expect(notifyListResize).toBeDefined();
+    // At 125% scaling the real offset may exceed the integer maximum.
+    list.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -1.6 }));
+    list.scrollTop = 299.2;
+    list.dispatchEvent(new Event("scroll"));
+    listHeight = 98;
+    notifyListResize?.();
+  }
   if (waitingNotice) {
     // Progress frees height and clamps the offset. A waiting notice then
     // takes some height back. Chromium can anchor the list to the new end.
@@ -153,6 +162,10 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
   await vi.waitFor(() => expect(choice().disabled).toBe(false));
   if (scenario === "other control" || scenario === "shortcut from copy deliberately refocused") {
     expect(document.activeElement).toBe(copy);
+    expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "open_browser")).toHaveLength(1);
+  } else if (scenario === "fractional scroll before resize") {
+    expect(document.activeElement).toBe(document.body);
+    expect(list.scrollTop).toBe(299.2);
     expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "open_browser")).toHaveLength(1);
   } else if (scenario === "wheel to new bottom after waiting notice") {
     expect(document.activeElement).toBe(document.body);

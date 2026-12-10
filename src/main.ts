@@ -220,6 +220,9 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
   const keptListScroll = (list: HTMLUListElement) => {
     if (!listScroll) return false;
     const next = readListScroll(list);
+    // With stable bounds, compare against the actual saved offset so
+    // rounding cannot absorb part of a manual scroll.
+    if (next.bottom === listScroll.bottom) return Math.abs(next.top - listScroll.top) < 1;
     // The integer scroll bounds may change before the reported offset moves.
     if (next.top === listScroll.top) {
       listScroll.bottom = next.bottom;
@@ -229,14 +232,10 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
     // pinned to its new end. Both are automatic scroll adjustments.
     const clampedTop = Math.min(listScroll.top, next.bottom);
     const keptOffset = Math.abs(next.top - clampedTop) < 1;
-    const boundsChanged = next.bottom !== listScroll.bottom;
-    const keptBottom = boundsChanged &&
-      Math.abs(listScroll.top - listScroll.bottom) < 1 &&
+    const keptBottom = Math.abs(listScroll.top - listScroll.bottom) < 1 &&
       Math.abs(next.top - next.bottom) < 1;
     if (!keptOffset && !keptBottom) return false;
-    if (boundsChanged || clampedTop !== listScroll.top) {
-      listScroll = { top: keptBottom ? next.top : clampedTop, bottom: next.bottom };
-    }
+    listScroll = { top: keptBottom ? next.top : clampedTop, bottom: next.bottom };
     return true;
   };
   let scrolledList = false;
