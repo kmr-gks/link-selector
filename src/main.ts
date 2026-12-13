@@ -121,7 +121,7 @@ function showLoadError(
   if (offerSettings) {
     const status = element("p", "status");
     status.setAttribute("role", "status");
-    actions.append(button("システム設定を開く", "secondary", () => openSettings(status)));
+    actions.append(button("システム設定を開く", "secondary open-settings", () => openSettings(status)));
     app.append(status);
   }
 }
@@ -560,14 +560,21 @@ function render(preserveInteraction = false) {
       app.replaceChildren(status);
       return;
     }
+    const previousSettings = app.querySelector<HTMLButtonElement>(".open-settings");
+    const restoreSettingsFocus = previousSettings !== null && document.activeElement === previousSettings;
+    const settingsStatus = previousSettings ? app.querySelector<HTMLElement>(".status") ?? status : status;
+    const settings = previousSettings ??
+      button("システム設定を開く", "primary open-settings", () => openSettings(settingsStatus));
+    settings.classList.replace("secondary", "primary");
     app.replaceChildren(
       heading("Link Selector", "リンクを開くブラウザを、その都度選べます。"),
       element("p", "instructions", isWindows
         ? "設定の「アプリ」→「既定のアプリ」で Link Selector を選び、HTTP と HTTPS の関連付けを設定してください。"
         : "システム設定の「デスクトップとDock」で、デフォルトのWebブラウザに Link Selector を選んでください。"),
-      button("システム設定を開く", "primary", () => openSettings(status)),
-      status,
+      settings,
+      settingsStatus,
     );
+    if (restoreSettingsFocus) settings.focus({ preventScroll: true });
     if (wasPicker) void fitPicker().catch(() => {});
     return;
   }

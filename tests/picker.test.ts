@@ -599,6 +599,42 @@ describe("main picker initialization", () => {
     expect(document.querySelector("button.primary")?.textContent).toBe("システム設定を開く");
   });
 
+  it("keeps Settings focused when initialization recovers without a link", async () => {
+    isVisible.mockRejectedValueOnce(new Error("visibility unavailable"));
+    request.mockResolvedValue(null as never);
+    await import("../src/main");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    document.querySelector<HTMLButtonElement>(".open-settings")!.focus();
+
+    await vi.advanceTimersByTimeAsync(250);
+
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(document.activeElement).toBe(document.querySelector(".open-settings"));
+  });
+
+  it("reports a settings error after the first snapshot leaves the app in Settings", async () => {
+    let finishVisibility!: (visible: boolean) => void;
+    let rejectSettings!: (error: Error) => void;
+    isVisible.mockImplementation(() => new Promise((resolve) => { finishVisibility = resolve; }));
+    request.mockImplementation(async (command) => {
+      if (command === "open_settings") return new Promise((_, reject) => { rejectSettings = reject; });
+      return null as never;
+    });
+    await import("../src/main");
+    await vi.advanceTimersByTimeAsync(0);
+    document.querySelector<HTMLButtonElement>(".open-settings")!.click();
+
+    finishVisibility(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(request).toHaveBeenCalledWith("picker_state");
+    expect(document.querySelector(".link-url")).toBeNull();
+    rejectSettings(new Error("システム設定を開けませんでした。"));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(document.querySelector(".status")?.textContent).toContain("システム設定を開けませんでした。");
+  });
+
   it.each(["initialization screen", "recovered picker"])("keeps a settings error scoped to its %s", async (screen) => {
     isVisible.mockRejectedValueOnce(new Error("visibility unavailable"));
     let resolvePicker!: () => void;
