@@ -85,7 +85,11 @@ function pausePickerRefresh() {
   window.clearTimeout(refreshTimeout);
 }
 
-function showLoadError(message: string, retry: () => Promise<void>, pauseRefreshOnClose = false) {
+function showLoadError(
+  message: string,
+  retry: () => Promise<void>,
+  { pauseRefreshOnClose = false, offerSettings = false } = {},
+) {
   clearListScrollCorrection();
   pickerEffects = undefined;
   app.classList.remove("picker");
@@ -114,6 +118,12 @@ function showLoadError(message: string, retry: () => Promise<void>, pauseRefresh
   const actions = element("div", "actions");
   actions.append(reload, close);
   app.replaceChildren(error, actions);
+  if (offerSettings) {
+    actions.append(button("システム設定を開く", "secondary", openSettings));
+    const status = element("p", "status");
+    status.setAttribute("role", "status");
+    app.append(status);
+  }
 }
 
 function retryPickerEffects() {
@@ -181,7 +191,9 @@ async function fetchPicker(retryDelay?: number) {
     statusMessage = "";
     pendingStatusGrowth = undefined;
     const message = "選択画面を読み込めませんでした。";
-    if (app.querySelector('[role="alert"]')?.textContent !== message) showLoadError(message, refresh, true);
+    if (app.querySelector('[role="alert"]')?.textContent !== message) {
+      showLoadError(message, refresh, { pauseRefreshOnClose: true });
+    }
   } finally {
     if (deferredDuringRefresh === notifications) deferredDuringRefresh = undefined;
   }
@@ -745,7 +757,10 @@ function recoverDeferredSubscription(delay = 250) {
 
 function showPickerInitializationError() {
   if (isMainWindow && !current && !app.querySelector(".close-load-error")) {
-    showLoadError("選択画面を初期化できませんでした。", retryPickerInitialization, true);
+    showLoadError("選択画面を初期化できませんでした。", retryPickerInitialization, {
+      pauseRefreshOnClose: true,
+      offerSettings: true,
+    });
   }
 }
 

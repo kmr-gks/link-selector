@@ -580,6 +580,25 @@ describe("main picker initialization", () => {
     expect(request.mock.calls.filter(([command]) => command === "picker_state")).toEqual([["picker_state"]]);
   });
 
+  it("keeps system settings accessible while visibility checks fail on a launch without a link", async () => {
+    request.mockResolvedValue(null as never);
+    isVisible.mockRejectedValue(new Error("visibility unavailable"));
+    await import("../src/main");
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    const settings = Array.from(document.querySelectorAll("button"))
+      .find((control) => control.textContent === "システム設定を開く");
+    expect(settings).toBeDefined();
+    settings!.click();
+    expect(request).toHaveBeenCalledWith("open_settings");
+
+    isVisible.mockResolvedValue(true);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(document.querySelector("button.primary")?.textContent).toBe("システム設定を開く");
+  });
+
   it.each(["close button", "title bar"])("pauses visibility retries when closed through the %s", async (control) => {
     isVisible.mockRejectedValueOnce(new Error("visibility unavailable"));
     await import("../src/main");
