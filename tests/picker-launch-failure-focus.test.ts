@@ -14,7 +14,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "shortcut from copy during redraw", "shortcut from copy after reactivation", "shortcut from copy deliberately refocused", "shortcut from copy during inactive redraw", "manual scroll", "fractional scroll", "scroll and return", "wheel without scrolling", "automatic clamp", "resize rounding without scrolling", "resize clamp with same rounded maximum", "bottom anchoring after a rounded clamp", "fractional scroll across width change", "fractional scroll across width change with rounded limit", "fractional scroll across width change with reversal", "wheel away from bottom during width change", "fractional scroll before resize", "clamp before waiting notice", "bottom anchoring after waiting notice", "wheel to new bottom after waiting notice"])("handles a failed launch after %s", async (scenario) => {
+it.each(["same choice", "other control", "number shortcut", "shortcut from copy", "shortcut from copy during redraw", "shortcut from copy after reactivation", "shortcut from copy deliberately refocused", "shortcut from copy during inactive redraw", "manual scroll", "fractional scroll", "scroll and return", "wheel without scrolling", "automatic clamp", "resize rounding without scrolling", "resize clamp with same rounded maximum", "bottom anchoring after a rounded clamp", "fractional scroll across width change", "fractional scroll across width change with rounded limit", "fractional scroll across width change with reversal", "wheel away from bottom during width change", "wheel away from bottom during diagonal resize", "wheel away from bottom during diagonal resize with rounded limit change", "automatic clamp during diagonal resize", "fractional scroll before resize", "clamp before waiting notice", "bottom anchoring after waiting notice", "wheel to new bottom after waiting notice"])("handles a failed launch after %s", async (scenario) => {
   document.body.innerHTML = '<main id="app"></main>';
   let failLaunch!: (error: Error) => void;
   let updateCandidates!: () => void;
@@ -50,7 +50,11 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
   const resizeBetweenScrolls = scenario.startsWith("fractional scroll across width change");
   const roundedLimit = scenario.endsWith("with rounded limit");
   const reverseDirection = scenario.endsWith("with reversal");
-  const wheelAwayDuringResize = scenario === "wheel away from bottom during width change";
+  const wheelAwayDuringResize = scenario.startsWith("wheel away from bottom");
+  const automaticDiagonalClamp = scenario === "automatic clamp during diagonal resize";
+  const diagonalResize = scenario.includes("diagonal resize");
+  const diagonalLimitChange = scenario.endsWith("rounded limit change");
+  const resizeNearBottom = wheelAwayDuringResize || automaticDiagonalClamp;
   let listWidth = 360;
   let fractionalHeight = 0;
   if (resizeClamp) {
@@ -64,11 +68,11 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
     list.scrollTop = 140.8;
     vi.spyOn(list, "scrollHeight", "get").mockReturnValue(315);
   }
-  if (wheelAwayDuringResize) {
+  if (resizeNearBottom) {
     listHeight = 49;
     list.scrollTop = 350;
   }
-  if (resizeClamp || resizeBetweenScrolls || roundedClampThenAnchor || wheelAwayDuringResize) {
+  if (resizeClamp || resizeBetweenScrolls || roundedClampThenAnchor || resizeNearBottom) {
     vi.spyOn(list, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, listWidth, listHeight + fractionalHeight));
   }
   if (scenario === "resize rounding without scrolling" || scenario === "fractional scroll before resize" || resizeClamp || resizeBetweenScrolls || roundedClampThenAnchor) {
@@ -171,15 +175,22 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
       list.dispatchEvent(new Event("scroll"));
     }
   }
-  if (wheelAwayDuringResize) {
+  if (resizeNearBottom) {
     // At 150% scale, a height change can leave scrollTop one pixel beyond
     // the rounded maximum. The next wheel movement and width change can
     // both be visible by the time Chromium dispatches the wheel event.
     listHeight = 51;
     list.dispatchEvent(new Event("scroll"));
     listWidth += 1;
-    list.scrollTop = 348;
-    list.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -2 }));
+    if (diagonalResize) fractionalHeight = 1 / 3;
+    if (diagonalLimitChange) {
+      listHeight += 1;
+      fractionalHeight = -1 / 3;
+    }
+    list.scrollTop = automaticDiagonalClamp ? 350 - 2 / 3 : 348;
+    if (wheelAwayDuringResize) {
+      list.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -2 }));
+    }
     list.dispatchEvent(new Event("scroll"));
   }
   if (scenario === "fractional scroll before resize") {

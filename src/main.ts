@@ -224,11 +224,15 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
   const interactions = new AbortController();
   let movedFocus = false;
   let leftLaunchFocus = false;
-  const readListScroll = (list: HTMLUListElement) => ({
-    top: list.scrollTop,
-    bottom: Math.max(0, list.scrollHeight - list.clientHeight),
-    bounds: list.getBoundingClientRect(),
-  });
+  const readListScroll = (list: HTMLUListElement) => {
+    const contentHeight = list.scrollHeight;
+    return {
+      top: list.scrollTop,
+      bottom: Math.max(0, contentHeight - list.clientHeight),
+      contentHeight,
+      bounds: list.getBoundingClientRect(),
+    };
+  };
   let listScroll: ReturnType<typeof readListScroll> | undefined;
   let manualScrollOffset = 0;
   let lowestManualOffset = 0;
@@ -243,8 +247,8 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
 
     // A resize can clamp the offset or keep the list pinned to its end,
     // even if the integer scroll range did not change.
-    const scrollRangeChanged = next.bottom !== previous.bottom ||
-      next.bounds.height !== previous.bounds.height;
+    const heightChange = next.bounds.height - previous.bounds.height;
+    const scrollRangeChanged = next.bottom !== previous.bottom || heightChange !== 0;
     const layoutChanged = scrollRangeChanged ||
       next.bounds.top !== previous.bounds.top ||
       next.bounds.width !== previous.bounds.width;
@@ -255,7 +259,13 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
     const keptBottom = scrollRangeChanged &&
       Math.abs(previous.top - previous.bottom) <= 1 &&
       Math.abs(next.top - next.bottom) <= 1;
-    if (!layoutChanged || (!clamped && !keptBottom)) {
+    // Near the end, rounded offsets alone can hide a wheel movement. A
+    // vertical resize can only move the end by the change in content minus
+    // the change in viewport height, allowing for scroll offset rounding.
+    const rangeMovement = next.contentHeight - previous.contentHeight - heightChange;
+    const withinResizeMovement = heightChange === 0 ||
+      (movement > Math.min(0, rangeMovement) - 1 && movement < Math.max(0, rangeMovement) + 1);
+    if (!layoutChanged || !withinResizeMovement || (!clamped && !keptBottom)) {
       manualScrollOffset += movement;
       lowestManualOffset = Math.min(lowestManualOffset, manualScrollOffset);
       highestManualOffset = Math.max(highestManualOffset, manualScrollOffset);
