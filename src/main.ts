@@ -119,9 +119,9 @@ function showLoadError(
   actions.append(reload, close);
   app.replaceChildren(error, actions);
   if (offerSettings) {
-    actions.append(button("システム設定を開く", "secondary", openSettings));
     const status = element("p", "status");
     status.setAttribute("role", "status");
+    actions.append(button("システム設定を開く", "secondary", () => openSettings(status)));
     app.append(status);
   }
 }
@@ -381,8 +381,10 @@ function waitingMessage(waiting: number) {
   return waiting > 0 ? `追加の画面を開けなかったリンク ${waiting} 件を、この画面で順番に表示します。` : "";
 }
 
-function openSettings() {
-  void invoke("open_settings").catch((error) => setStatus(String(error)));
+function openSettings(status: HTMLElement) {
+  void invoke("open_settings").catch((error) => {
+    if (status.isConnected) status.textContent = String(error);
+  });
 }
 
 function heading(title: string, description: string, isLink = false) {
@@ -558,7 +560,7 @@ function render(preserveInteraction = false) {
       element("p", "instructions", isWindows
         ? "設定の「アプリ」→「既定のアプリ」で Link Selector を選び、HTTP と HTTPS の関連付けを設定してください。"
         : "システム設定の「デスクトップとDock」で、デフォルトのWebブラウザに Link Selector を選んでください。"),
-      button("システム設定を開く", "primary", openSettings),
+      button("システム設定を開く", "primary", () => openSettings(status)),
       status,
     );
     if (wasPicker) void fitPicker().catch(() => {});

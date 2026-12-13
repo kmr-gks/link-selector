@@ -599,6 +599,43 @@ describe("main picker initialization", () => {
     expect(document.querySelector("button.primary")?.textContent).toBe("システム設定を開く");
   });
 
+  it.each(["initialization screen", "recovered picker"])("keeps a settings error scoped to its %s", async (screen) => {
+    isVisible.mockRejectedValueOnce(new Error("visibility unavailable"));
+    let resolvePicker!: () => void;
+    let rejectSettings!: (error: Error) => void;
+    request.mockImplementation(async (command) => {
+      if (command === "picker_state") {
+        return new Promise((resolve) => { resolvePicker = () => resolve(link as never); });
+      }
+      if (command === "open_settings") {
+        return new Promise((_, reject) => { rejectSettings = reject; });
+      }
+      return undefined as never;
+    });
+    await import("../src/main");
+    await vi.advanceTimersByTimeAsync(250);
+
+    const settings = Array.from(document.querySelectorAll("button"))
+      .find((control) => control.textContent === "システム設定を開く");
+    expect(settings).toBeDefined();
+    settings!.click();
+    if (screen === "recovered picker") {
+      resolvePicker();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(document.querySelector(".link-url")?.textContent).toBe(link.url);
+    }
+
+    rejectSettings(new Error("システム設定を開けませんでした。"));
+    await vi.advanceTimersByTimeAsync(0);
+    const status = document.querySelector(".status")?.textContent;
+    if (screen === "initialization screen") {
+      expect(status).toContain("システム設定を開けませんでした。");
+    } else {
+      expect(status).toBe("");
+      expect(request).not.toHaveBeenCalledWith("fit_picker", expect.objectContaining({ growOnly: true }));
+    }
+  });
+
   it.each(["close button", "title bar"])("pauses visibility retries when closed through the %s", async (control) => {
     isVisible.mockRejectedValueOnce(new Error("visibility unavailable"));
     await import("../src/main");
