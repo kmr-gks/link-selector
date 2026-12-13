@@ -287,3 +287,55 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
     await vi.waitFor(() => expect(choice().disabled).toBe(false));
   }
 });
+
+it.each([false, true])("tracks scroll after a resized list is replaced (manual scroll: %s)", async (manualScroll) => {
+  document.body.innerHTML = '<main id="app"></main>';
+  const browsers = ["first", "second", "removed"].map((id) => ({ id, name: id }));
+  let removed = false;
+  let refresh!: () => void;
+  let failLaunch!: (error: Error) => void;
+  vi.mocked(listenPickerEvent).mockImplementation(async (event, handler) => {
+    if (event === "picker-changed") refresh = () => handler({ event, id: 1, payload: null as never });
+  });
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "picker_state") {
+      return { id: 1, url: "https://example.com/", waiting: 0, browsers: removed ? browsers.slice(0, -1) : browsers } as never;
+    }
+    if (command === "open_browser") return new Promise((_, reject) => { failLaunch = reject; });
+    return {} as never;
+  });
+  const scrollTop = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")!;
+  const isShortenedList = (node: Element) => node.matches(".browsers") && node.children.length === 2;
+  vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation(function (this: Element, value) {
+    scrollTop.set!.call(this, isShortenedList(this) ? Math.min(value, 280 + 2 / 3) : value);
+  });
+  vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+    return isShortenedList(this) ? 470 : 522;
+  });
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(function (this: Element) {
+    return isShortenedList(this) ? 190 : 189;
+  });
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    return new DOMRect(0, 0, 460, isShortenedList(this) ? 189.5 : 189 + 1 / 6);
+  });
+
+  await import("../src/main");
+  const list = () => document.querySelector<HTMLUListElement>(".browsers")!;
+  await vi.waitFor(() => expect(list()).not.toBeNull());
+  list().scrollTop = 333 + 1 / 3;
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "2" }));
+  expect(failLaunch).toBeDefined();
+
+  removed = true;
+  refresh();
+  await vi.waitFor(() => expect(list().children).toHaveLength(2));
+  expect(list().scrollTop).toBeCloseTo(280 + 2 / 3);
+  if (manualScroll) list().scrollTop -= 4 / 3;
+  list().dispatchEvent(new Event("scroll"));
+  failLaunch(new Error("temporary browser launch failure"));
+
+  const second = document.querySelector<HTMLButtonElement>('[data-browser-id="second"]')!;
+  await vi.waitFor(() => expect(second.disabled).toBe(false));
+  expect(document.activeElement).toBe(manualScroll ? document.body : second);
+  expect(list().scrollTop).toBeCloseTo(manualScroll ? 279 + 1 / 3 : 280 + 2 / 3);
+});

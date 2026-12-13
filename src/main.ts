@@ -45,6 +45,11 @@ let listScrollCorrection: ListScrollCorrection | undefined;
 let growthScrollObserver: ResizeObserver | undefined;
 let checkListScrollCorrection: (() => void) | undefined;
 let launchingLinkId: number | undefined;
+let launchScrollTracking: {
+  id: number;
+  sample: (list: HTMLUListElement) => void;
+  observe: (list?: HTMLUListElement) => void;
+} | undefined;
 const pickerFocusOrigins = new WeakMap<Element, Element>();
 let restoringPickerFocus = false;
 let statusMessage = "";
@@ -282,9 +287,21 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
   const trackListScroll = (list: HTMLUListElement) => {
     if (!scrolledList && !keptListScroll(list)) scrolledList = true;
   };
+  const observeLaunchList = (list?: HTMLUListElement) => {
+    listResizeObserver?.disconnect();
+    listScroll = list && readListScroll(list);
+    if (list && command === "open_browser" && typeof ResizeObserver !== "undefined") {
+      // Native scrollbars may not dispatch input events to the document.
+      listResizeObserver = new ResizeObserver(() => {
+        if (list.isConnected) trackListScroll(list);
+      });
+      listResizeObserver.observe(list);
+    }
+  };
   let failed = false;
   if (command === "open_browser") {
     launchingLinkId = id;
+    launchScrollTracking = { id, sample: trackListScroll, observe: observeLaunchList };
     setStatus("");
     const options = { signal: interactions.signal, passive: true };
     document.addEventListener("focusout", (event) => {
@@ -314,17 +331,7 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
     cancelingLinkId = id;
   }
   updatePickerActions(id);
-  const listAtLaunch = app.querySelector<HTMLUListElement>(".browsers");
-  if (listAtLaunch) {
-    listScroll = readListScroll(listAtLaunch);
-    if (command === "open_browser" && typeof ResizeObserver !== "undefined") {
-      // Native scrollbars may not dispatch input events to the document.
-      listResizeObserver = new ResizeObserver(() => {
-        if (listAtLaunch.isConnected) trackListScroll(listAtLaunch);
-      });
-      listResizeObserver.observe(listAtLaunch);
-    }
-  }
+  observeLaunchList(app.querySelector<HTMLUListElement>(".browsers") ?? undefined);
   try {
     await invoke(command, { id, browserId: browser?.id });
     if (current?.id === id) closingLinkId = id;
@@ -334,7 +341,10 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
   } finally {
     interactions.abort();
     listResizeObserver?.disconnect();
-    if (command === "open_browser" && launchingLinkId === id) launchingLinkId = undefined;
+    if (command === "open_browser" && launchingLinkId === id) {
+      launchingLinkId = undefined;
+      launchScrollTracking = undefined;
+    }
     if (command === "cancel_link" && cancelingLinkId === id) cancelingLinkId = undefined;
     if (current?.id === id) {
       const list = app.querySelector<HTMLUListElement>(".browsers");
@@ -538,7 +548,7 @@ function observeListScrollCorrection(
 function render(preserveInteraction = false) {
   const focused = preserveInteraction ? document.activeElement : null;
   const urlScroll = preserveInteraction ? app.querySelector(".link-url")?.scrollTop : undefined;
-  const previousList = preserveInteraction ? app.querySelector<HTMLElement>(".browsers") : null;
+  const previousList = preserveInteraction ? app.querySelector<HTMLUListElement>(".browsers") : null;
   const listScroll = previousList?.scrollTop;
   const previousCorrection = previousList?.contains(focused) && listScrollCorrection &&
     listStillAtCorrectedScroll(previousList, listScrollCorrection) ? listScrollCorrection : undefined;
@@ -619,6 +629,8 @@ function render(preserveInteraction = false) {
   else if (focused?.matches(".cancel-link")) focusTarget = cancel;
   const waiting = element("p", "waiting", waitingMessage(current.waiting));
   waiting.setAttribute("role", "status");
+  const tracking = preserveInteraction && launchScrollTracking?.id === id ? launchScrollTracking : undefined;
+  if (previousList) tracking?.sample(previousList);
   restoringPickerFocus = focused !== null && focusTarget !== undefined;
   app.replaceChildren(
     header,
@@ -658,6 +670,9 @@ function render(preserveInteraction = false) {
   if (isMainWindow) acknowledgePicker(id);
   const isCurrent = () => header.parentElement === app;
   const browserList = browsers.length ? list : undefined;
+  // Measure the new list after restoring its scroll position and before a
+  // subsequent user scroll can be coalesced with the redraw's scroll event.
+  tracking?.observe(browserList);
   const effects = {
     fit: retryable(async () => {
       await fitPicker(browserList, undefined, id, growIfPresented);
