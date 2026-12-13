@@ -262,9 +262,14 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
     // Near the end, rounded offsets alone can hide a wheel movement. A
     // vertical resize can only move the end by the change in content minus
     // the change in viewport height, allowing for scroll offset rounding.
-    const rangeMovement = next.contentHeight - previous.contentHeight - heightChange;
+    const contentHeightChange = next.contentHeight - previous.contentHeight;
+    const rangeMovement = contentHeightChange - heightChange;
+    // When rows change, subtracting two rounded scrollHeights can add up to
+    // another pixel of error to the measured change in scroll range.
+    const roundingTolerance = contentHeightChange === 0 ? 1 : 2;
     const withinResizeMovement = heightChange === 0 ||
-      (movement > Math.min(0, rangeMovement) - 1 && movement < Math.max(0, rangeMovement) + 1);
+      (movement > Math.min(0, rangeMovement) - roundingTolerance &&
+        movement < Math.max(0, rangeMovement) + roundingTolerance);
     if (!layoutChanged || !withinResizeMovement || (!clamped && !keptBottom)) {
       manualScrollOffset += movement;
       lowestManualOffset = Math.min(lowestManualOffset, manualScrollOffset);
