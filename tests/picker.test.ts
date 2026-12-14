@@ -503,10 +503,12 @@ describe("main picker initialization", () => {
   const subscriptions = new Map<string, (payload: unknown) => void>();
   let failEvent: string;
   let failuresRemaining: number;
+  let windowListeners: ReturnType<typeof vi.spyOn<typeof window, "addEventListener">>;
 
   beforeEach(() => {
     vi.useFakeTimers();
     vi.resetModules();
+    windowListeners = vi.spyOn(window, "addEventListener");
     document.body.innerHTML = '<main id="app"></main>';
     subscriptions.clear();
     isVisible.mockReset().mockResolvedValue(true);
@@ -527,6 +529,10 @@ describe("main picker initialization", () => {
   });
 
   afterEach(() => {
+    for (const [event, listener, options] of windowListeners.mock.calls) {
+      window.removeEventListener(event, listener, options);
+    }
+    windowListeners.mockRestore();
     vi.clearAllTimers();
     vi.useRealTimers();
   });
@@ -843,13 +849,10 @@ describe("main picker initialization", () => {
     isVisible.mockResolvedValue(true);
     failEvent = queueChanged;
     failuresRemaining = 2;
-    const listeners = vi.spyOn(window, "addEventListener");
-    const focus = await import("../src/main").then(() =>
-      listeners.mock.calls.find(([event]) => event === "focus")?.[1] as EventListener);
-    listeners.mockRestore();
+    await import("../src/main");
     await vi.advanceTimersByTimeAsync(0);
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("初期化できません");
-    if (trigger === "focus") focus(new Event("focus"));
+    if (trigger === "focus") window.dispatchEvent(new Event("focus"));
     else await vi.advanceTimersByTimeAsync(250);
     await vi.advanceTimersByTimeAsync(0);
     expect(document.querySelector(".link-url")?.textContent).toBe(link.url);
