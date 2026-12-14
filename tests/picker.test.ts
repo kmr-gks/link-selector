@@ -599,6 +599,55 @@ describe("main picker initialization", () => {
     expect(document.querySelector("button.primary")?.textContent).toBe("システム設定を開く");
   });
 
+  const settings = () => document.querySelector<HTMLButtonElement>(".open-settings")!;
+
+  it("clears a stale settings error after successful retry following initialization recovery", async () => {
+    isVisible.mockRejectedValueOnce(new Error("visibility unavailable")).mockResolvedValue(true);
+    let attempts = 0;
+    request.mockImplementation(async (cmd) => {
+      if (cmd === "open_settings" && ++attempts === 1) throw new Error("システム設定を開けませんでした。");
+      return null;
+    });
+    await import("../src/main");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    settings().click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.querySelector(".status")?.textContent).toContain("システム設定を開けませんでした。");
+
+    await vi.advanceTimersByTimeAsync(250);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    settings().click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(attempts).toBe(2);
+    expect(document.querySelector(".status")?.textContent).toBe("");
+  });
+
+  it("preserves the chosen settings action when initial visibility fails", async () => {
+    let failVisibility!: (error: Error) => void;
+    let failSettings!: (error: Error) => void;
+    isVisible.mockImplementationOnce(() => new Promise((_, reject) => { failVisibility = reject; }))
+      .mockResolvedValue(true);
+    request.mockImplementation(async (cmd) => {
+      if (cmd === "open_settings") return new Promise((_, reject) => { failSettings = reject; });
+      return null;
+    });
+    await import("../src/main");
+    await vi.advanceTimersByTimeAsync(0);
+    settings().focus();
+    settings().click();
+    expect(document.activeElement).toBe(settings());
+
+    failVisibility(new Error("visibility unavailable"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    expect.soft(document.activeElement).toBe(settings());
+
+    failSettings(new Error("システム設定を開けませんでした。"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.querySelector(".status")?.textContent).toContain("システム設定を開けませんでした。");
+  });
+
   it("keeps Settings focused when initialization recovers without a link", async () => {
     isVisible.mockRejectedValueOnce(new Error("visibility unavailable"));
     request.mockResolvedValue(null as never);

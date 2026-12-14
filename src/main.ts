@@ -122,12 +122,13 @@ function showLoadError(
   });
   const actions = element("div", "actions");
   actions.append(reload, close);
-  app.replaceChildren(error, actions);
   if (offerSettings) {
-    const status = element("p", "status");
-    status.setAttribute("role", "status");
-    actions.append(button("システム設定を開く", "secondary open-settings", () => openSettings(status)));
-    app.append(status);
+    const { settings, status, restoreFocus } = settingsControls("secondary");
+    actions.append(settings);
+    app.replaceChildren(error, actions, status);
+    if (restoreFocus) settings.focus({ preventScroll: true });
+  } else {
+    app.replaceChildren(error, actions);
   }
 }
 
@@ -396,10 +397,25 @@ function waitingMessage(waiting: number) {
   return waiting > 0 ? `追加の画面を開けなかったリンク ${waiting} 件を、この画面で順番に表示します。` : "";
 }
 
-function openSettings(status: HTMLElement) {
-  void invoke("open_settings").catch((error) => {
-    if (status.isConnected) status.textContent = String(error);
+function settingsControls(appearance: "primary" | "secondary") {
+  const previous = app.querySelector<HTMLButtonElement>(".open-settings");
+  const previousStatus = previous && app.querySelector<HTMLElement>(".status");
+  if (previous && previousStatus) {
+    const restoreFocus = document.activeElement === previous;
+    previous.className = `${appearance} open-settings`;
+    return { settings: previous, status: previousStatus, restoreFocus };
+  }
+  const status = element("p", "status");
+  status.setAttribute("role", "status");
+  let attempt = 0;
+  const settings = button("システム設定を開く", `${appearance} open-settings`, () => {
+    const request = ++attempt;
+    status.textContent = "";
+    void invoke("open_settings").catch((error) => {
+      if (request === attempt && status.isConnected) status.textContent = String(error);
+    });
   });
+  return { settings, status, restoreFocus: false };
 }
 
 function heading(title: string, description: string, isLink = false) {
@@ -570,12 +586,7 @@ function render(preserveInteraction = false) {
       app.replaceChildren(status);
       return;
     }
-    const previousSettings = app.querySelector<HTMLButtonElement>(".open-settings");
-    const restoreSettingsFocus = previousSettings !== null && document.activeElement === previousSettings;
-    const settingsStatus = previousSettings ? app.querySelector<HTMLElement>(".status") ?? status : status;
-    const settings = previousSettings ??
-      button("システム設定を開く", "primary open-settings", () => openSettings(settingsStatus));
-    settings.classList.replace("secondary", "primary");
+    const { settings, status: settingsStatus, restoreFocus } = settingsControls("primary");
     app.replaceChildren(
       heading("Link Selector", "リンクを開くブラウザを、その都度選べます。"),
       element("p", "instructions", isWindows
@@ -584,7 +595,7 @@ function render(preserveInteraction = false) {
       settings,
       settingsStatus,
     );
-    if (restoreSettingsFocus) settings.focus({ preventScroll: true });
+    if (restoreFocus) settings.focus({ preventScroll: true });
     if (wasPicker) void fitPicker().catch(() => {});
     return;
   }
