@@ -288,10 +288,17 @@ it.each(["same choice", "other control", "number shortcut", "shortcut from copy"
   }
 });
 
-it.each([false, true])("tracks scroll after a resized list is replaced (manual scroll: %s)", async (manualScroll) => {
+it.each([
+  { manualScroll: false, resizeBeforeReplacement: false },
+  { manualScroll: true, resizeBeforeReplacement: false },
+  { manualScroll: false, resizeBeforeReplacement: true },
+])("tracks scroll on replacement (manual: $manualScroll, resize first: $resizeBeforeReplacement)", async ({
+  manualScroll, resizeBeforeReplacement,
+}) => {
   document.body.innerHTML = '<main id="app"></main>';
   const browsers = ["first", "second", "removed"].map((id) => ({ id, name: id }));
   let removed = false;
+  let resized = false;
   let refresh!: () => void;
   let failLaunch!: (error: Error) => void;
   vi.mocked(listenPickerEvent).mockImplementation(async (event, handler) => {
@@ -313,19 +320,25 @@ it.each([false, true])("tracks scroll after a resized list is replaced (manual s
     return isShortenedList(this) ? 470 : 522;
   });
   vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(function (this: Element) {
-    return isShortenedList(this) ? 190 : 189;
+    return isShortenedList(this) ? 190 : resizeBeforeReplacement ? (resized ? 155 : 154) : 189;
   });
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-    return new DOMRect(0, 0, 460, isShortenedList(this) ? 189.5 : 189 + 1 / 6);
+    const originalHeight = resizeBeforeReplacement ? 153.5625 + Number(resized) : 189 + 1 / 6;
+    return new DOMRect(0, 0, 460, isShortenedList(this) ? 189.5 : originalHeight);
   });
 
   await import("../src/main");
   const list = () => document.querySelector<HTMLUListElement>(".browsers")!;
   await vi.waitFor(() => expect(list()).not.toBeNull());
-  list().scrollTop = 333 + 1 / 3;
+  list().scrollTop = (resizeBeforeReplacement ? 369 : 333) + 1 / 3;
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "2" }));
   expect(failLaunch).toBeDefined();
 
+  if (resizeBeforeReplacement) {
+    // Chromium clamps before the redraw, one pixel above the rounded limit.
+    resized = true;
+    list().scrollTop = 368;
+  }
   removed = true;
   refresh();
   await vi.waitFor(() => expect(list().children).toHaveLength(2));

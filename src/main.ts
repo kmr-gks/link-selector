@@ -259,7 +259,12 @@ async function processLink(command: "open_browser" | "cancel_link", browser?: Br
       next.bounds.top !== previous.bounds.top ||
       next.bounds.width !== previous.bounds.width;
     const clampedTop = Math.min(previous.top, next.bottom);
-    const clamped = Math.abs(next.top - clampedTop) < 1;
+    // The fractional end can be above the difference of the two rounded
+    // heights. A taller list can clamp between two such end offsets.
+    const clampedAboveRoundedEnd = heightChange > 0 && movement < 0 &&
+      previous.top >= previous.bottom && previous.top - previous.bottom < 2 &&
+      next.top >= next.bottom && next.top - next.bottom < 2;
+    const clamped = Math.abs(next.top - clampedTop) < 1 || clampedAboveRoundedEnd;
     // Rounded end offsets can differ from the real end by one pixel. Use
     // that tolerance for anchoring only when the vertical range can change.
     const keptBottom = scrollRangeChanged &&
